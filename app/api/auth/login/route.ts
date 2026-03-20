@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server";
+import { authCookieName, signSessionToken } from "@/lib/auth";
+import { loginUser } from "@/lib/queries";
+
+export async function POST(req: Request) {
+  const body = await req.json().catch(() => null);
+  const email = String(body?.email ?? "").trim();
+  const password = String(body?.password ?? "").trim();
+
+  if (!email || !password) {
+    return NextResponse.json({ error: "Email and password are required." }, { status: 400 });
+  }
+
+  const user = await loginUser(email, password);
+  if (!user) {
+    return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
+  }
+
+  const token = signSessionToken(user);
+  const res = NextResponse.json({ ok: true, role: user.role });
+  res.cookies.set(authCookieName(), token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+  });
+  return res;
+}
