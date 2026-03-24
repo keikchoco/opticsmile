@@ -33,6 +33,10 @@ function toNumber(value: unknown) {
   return Number(value ?? 0);
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export async function findUserByEmail(email: string) {
   const db = await getDb();
   return db.collection("users").findOne({ email });
@@ -83,7 +87,262 @@ export async function registerUser(input: {
 export async function branchesAll() {
   const db = await getDb();
   const rows = await db.collection("branches").find().sort({ name: 1 }).toArray();
-  return rows.map((row) => mapId(row as { _id: ObjectId; name: string }));
+  return rows.map((row) => {
+    const mapped = mapId(row as { _id: ObjectId; name?: string; address?: string; phone?: string });
+    return {
+      ...mapped,
+      name: String((row as { name?: string }).name ?? ""),
+      address: String((row as { address?: string }).address ?? ""),
+      phone: String((row as { phone?: string }).phone ?? ""),
+    };
+  });
+}
+
+export async function createBranch(input: { name: string; address: string; phone: string }) {
+  const db = await getDb();
+  const trimmedName = input.name.trim();
+  const trimmedAddress = input.address.trim();
+  const trimmedPhone = input.phone.trim();
+
+  if (!trimmedName) {
+    throw new Error("Branch name is required.");
+  }
+
+  if (!trimmedAddress) {
+    throw new Error("Branch address is required.");
+  }
+
+  if (!trimmedPhone) {
+    throw new Error("Branch phone is required.");
+  }
+
+  const duplicate = await db.collection("branches").findOne({
+    name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
+  });
+
+  if (duplicate) {
+    throw new Error("A branch with this name already exists.");
+  }
+
+  const result = await db.collection("branches").insertOne({
+    name: trimmedName,
+    address: trimmedAddress,
+    phone: trimmedPhone,
+  });
+  return result.insertedId.toHexString();
+}
+
+export async function updateBranch(branchId: string, input: { name: string; address: string; phone: string }) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  const trimmedName = input.name.trim();
+  const trimmedAddress = input.address.trim();
+  const trimmedPhone = input.phone.trim();
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  if (!trimmedName) {
+    throw new Error("Branch name is required.");
+  }
+
+  if (!trimmedAddress) {
+    throw new Error("Branch address is required.");
+  }
+
+  if (!trimmedPhone) {
+    throw new Error("Branch phone is required.");
+  }
+
+  const duplicate = await db.collection("branches").findOne({
+    _id: { $ne: branchObjectId },
+    name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
+  });
+
+  if (duplicate) {
+    throw new Error("A branch with this name already exists.");
+  }
+
+  const result = await db
+    .collection("branches")
+    .updateOne(
+      { _id: branchObjectId },
+      {
+        $set: {
+          name: trimmedName,
+          address: trimmedAddress,
+          phone: trimmedPhone,
+        },
+      },
+    );
+
+  return result.matchedCount > 0;
+}
+
+export async function deleteBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  const [usersUsingBranch, appointmentsUsingBranch] = await Promise.all([
+    db.collection("users").countDocuments({ branch_id: branchObjectId }),
+    db.collection("appointments").countDocuments({ branch_id: branchObjectId }),
+  ]);
+
+  if (usersUsingBranch > 0 || appointmentsUsingBranch > 0) {
+    throw new Error("Cannot delete branch while users or appointments are assigned to it.");
+  }
+
+  const result = await db.collection("branches").deleteOne({ _id: branchObjectId });
+  return result.deletedCount > 0;
+}
+
+export async function servicesForBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  if (!branchObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("services")
+    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1 } })
+    .sort({ name: 1 })
+    .toArray();
+
+  return rows.map((row) => {
+    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number });
+    return {
+      ...mapped,
+      name: String((row as { name?: string }).name ?? ""),
+      price: toNumber((row as { price?: number }).price),
+    };
+  });
+}
+
+export async function createServiceForBranch(input: { branchId: string; name: string; price: number }) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(input.branchId);
+  const trimmedName = input.name.trim();
+  const normalizedPrice = Number(input.price);
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  if (!trimmedName) {
+    throw new Error("Service name is required.");
+  }
+
+  if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
+    throw new Error("Service price must be greater than 0.");
+  }
+
+  const branchExists = await db.collection("branches").countDocuments({ _id: branchObjectId }, { limit: 1 });
+  if (!branchExists) {
+    throw new Error("Branch not found.");
+  }
+
+  const duplicate = await db.collection("services").findOne({
+    branch_id: branchObjectId,
+    name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
+  });
+
+  if (duplicate) {
+    throw new Error("A service with this name already exists for the selected branch.");
+  }
+
+  const result = await db.collection("services").insertOne({
+    branch_id: branchObjectId,
+    name: trimmedName,
+    price: normalizedPrice,
+  });
+  return result.insertedId.toHexString();
+}
+
+export async function updateServiceForBranch(
+  serviceId: string,
+  input: { branchId: string; name: string; price: number },
+) {
+  const db = await getDb();
+  const serviceObjectId = asObjectId(serviceId);
+  const branchObjectId = asObjectId(input.branchId);
+  const trimmedName = input.name.trim();
+  const normalizedPrice = Number(input.price);
+
+  if (!serviceObjectId) {
+    throw new Error("Invalid service ID.");
+  }
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  if (!trimmedName) {
+    throw new Error("Service name is required.");
+  }
+
+  if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
+    throw new Error("Service price must be greater than 0.");
+  }
+
+  const duplicate = await db.collection("services").findOne({
+    _id: { $ne: serviceObjectId },
+    branch_id: branchObjectId,
+    name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
+  });
+
+  if (duplicate) {
+    throw new Error("A service with this name already exists for the selected branch.");
+  }
+
+  const result = await db.collection("services").updateOne(
+    {
+      _id: serviceObjectId,
+      branch_id: branchObjectId,
+    },
+    {
+      $set: {
+        name: trimmedName,
+        price: normalizedPrice,
+      },
+    },
+  );
+
+  return result.matchedCount > 0;
+}
+
+export async function deleteServiceForBranch(serviceId: string, branchId: string) {
+  const db = await getDb();
+  const serviceObjectId = asObjectId(serviceId);
+  const branchObjectId = asObjectId(branchId);
+
+  if (!serviceObjectId) {
+    throw new Error("Invalid service ID.");
+  }
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  const appointmentsUsingService = await db
+    .collection("appointments")
+    .countDocuments({ service_id: serviceObjectId }, { limit: 1 });
+
+  if (appointmentsUsingService > 0) {
+    throw new Error("Cannot delete service because it is already used in appointments.");
+  }
+
+  const result = await db.collection("services").deleteOne({
+    _id: serviceObjectId,
+    branch_id: branchObjectId,
+  });
+
+  return result.deletedCount > 0;
 }
 
 export async function dentistsByBranch(branchId: string) {

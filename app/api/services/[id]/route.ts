@@ -1,0 +1,76 @@
+import { NextResponse } from "next/server";
+import { getSession } from "@/lib/auth";
+import { deleteServiceForBranch, updateServiceForBranch } from "@/lib/queries";
+
+export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || session.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const serviceId = String(id).trim();
+  const body = await req.json().catch(() => null);
+
+  const branchId = String(body?.branchId ?? "").trim();
+  const name = String(body?.name ?? "").trim();
+  const price = Number(body?.price ?? 0);
+
+  if (!serviceId) {
+    return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
+  }
+
+  if (!branchId) {
+    return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  if (!name) {
+    return NextResponse.json({ error: "Service name is required." }, { status: 400 });
+  }
+
+  if (!Number.isFinite(price) || price <= 0) {
+    return NextResponse.json({ error: "Service price must be greater than 0." }, { status: 400 });
+  }
+
+  try {
+    const updated = await updateServiceForBranch(serviceId, { branchId, name, price });
+    if (!updated) {
+      return NextResponse.json({ error: "Service not found." }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to update service.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || session.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const serviceId = String(id).trim();
+  const { searchParams } = new URL(req.url);
+  const branchId = String(searchParams.get("branchId") ?? "").trim();
+
+  if (!serviceId) {
+    return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
+  }
+
+  if (!branchId) {
+    return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  try {
+    const deleted = await deleteServiceForBranch(serviceId, branchId);
+    if (!deleted) {
+      return NextResponse.json({ error: "Service not found." }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to delete service.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
