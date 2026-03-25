@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { Role, UserSession } from "@/lib/types";
 
 type NavItem = { href: string; label: string };
@@ -30,6 +33,15 @@ const navByRole: Record<Role, NavItem[]> = {
 };
 
 export default function Sidebar({ user }: { user: UserSession }) {
+  const router = useRouter();
+
+  const handleLogout = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/");
+    router.refresh();
+  };
+
   return (
     <aside className="w-full md:w-72 bg-[#0f2f4f] text-white p-6 md:min-h-screen">
       <h2 className="text-2xl font-semibold tracking-wide mb-2">OpticSmile</h2>
@@ -45,7 +57,7 @@ export default function Sidebar({ user }: { user: UserSession }) {
           </Link>
         ))}
       </nav>
-      <form action="/api/auth/logout" method="post" className="mt-8">
+      <form onSubmit={handleLogout} className="mt-8">
         <button className="w-full rounded-lg border border-[#78a8ce] px-3 py-2 text-[#d8ecfb] hover:bg-[#143f65]">
           Logout
         </button>
