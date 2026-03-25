@@ -5,44 +5,70 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Eye, EyeOff } from "lucide-react";
+import { useForm } from "@tanstack/react-form";
+import z from "zod";
+import clsx from "clsx";
 
 export default function RegisterPage() {
+  const formSchema = z.object({
+    name: z.string().min(1, "Full name is required"),
+    branch: z.string().min(1, "Preferred branch is required"),
+    mobileNumber: z
+      .string()
+      .min(1, "Mobile number is required")
+      .regex(/^09\d{9}$/, "Mobile number must be in the format 09XXXXXXXXX"),
+    email: z.email("Invalid email address"),
+    password: z
+      .string()
+      .min(8, "Password must be at least 8 characters")
+      .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
+      .regex(/[a-z]/, "Password must contain at least one lowercase letter")
+      .regex(/[@$!%*?&]/, "Password must contain at least one special character"),
+  });
+
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    fullName: "",
-    branch: "",
-    mobileNumber: "",
-    email: "",
-    password: "",
-  });
+  const [error, setError] = useState("");
   const router = useRouter();
 
-  const handleChange = (
-    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
-  ) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
+  const { Field, handleSubmit } = useForm({
+    defaultValues: {
+      name: "",
+      branch: "",
+      mobileNumber: "",
+      email: "",
+      password: "",
+    },
+    onSubmit: async ({ value }) => {
+      setError("");
+      setLoading(true);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const response = await fetch("/api/auth/register", {
+      console.log("Submitting form with values:", value);
+      try {
+        const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
-      });
-      if (response.ok) {
-        router.push("/login");
+        body: JSON.stringify(value),
+        });
+
+        if (response.ok) {
+          router.push("/login");
+          return;
+        }
+
+        const data = await response.json();
+        setError(data.error ?? "Registration failed.");
+      } catch {
+        setError("Something went wrong. Please try again.");
+      } finally {
+        setLoading(false);
       }
-    } catch (error) {
-      console.error("Registration error:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    validators: {
+      onSubmit: formSchema,
+      onBlur: formSchema,
+    },
+  });
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-white">
@@ -54,12 +80,12 @@ export default function RegisterPage() {
         height={1080}
       />
 
-      <div className="hidden lg:block absolute inset-0 pointer-events-none">
+      {/* <div className="hidden lg:block absolute inset-0 pointer-events-none">
         <div className="absolute -top-64 -left-48 w-96 h-96 bg-linear-to-br from-blue-400/20 to-transparent rounded-full blur-3xl" />
         <div className="absolute -top-96 left-48 w-80 h-80 bg-linear-to-br from-cyan-300/15 to-transparent rounded-full blur-3xl" />
         <div className="absolute -bottom-48 -left-64 w-96 h-96 bg-linear-to-tr from-blue-300/15 to-transparent rounded-full blur-3xl" />
         <div className="absolute -bottom-32 right-1/3 w-80 h-80 bg-linear-to-br from-cyan-200/10 to-transparent rounded-full blur-3xl" />
-      </div>
+      </div> */}
 
       <div className="relative min-h-screen flex flex-col lg:flex-row">
         <div className="hidden lg:flex lg:flex-1 lg:flex-col lg:justify-center lg:items-start lg:pl-12 xl:pl-16 lg:z-5 relative">
@@ -73,10 +99,10 @@ export default function RegisterPage() {
           </div>
 
           <div className="max-w-4xl">
-            <h1 className="text-5xl lg:text-6xl font-semibold text-[#1976D2] mb-4">
+            <h1 className="text-5xl xl:text-6xl font-semibold text-[#1976D2] mb-4">
               Signing in to
             </h1>
-            <p className="text-4xl lg:text-5xl font-normal text-[#1976D2] leading-tight">
+            <p className="text-3xl xl:text-5xl font-normal text-[#1976D2] leading-tight">
               <span>Optic</span>
               <span className="text-[#00A3AF]">Smile</span>
               <span className="text-white"> is simple</span>
@@ -84,21 +110,25 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <div className="hidden lg:flex lg:flex-1 lg:items-center lg:justify-center lg:z-0 relative" />
+        {/* <div className="hidden lg:flex lg:flex-1 lg:items-center lg:justify-center lg:z-0 relative" /> */}
 
         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 md:px-8 py-8 lg:py-0 z-10 relative">
-          <div className="w-full max-w-xs sm:max-w-sm md:max-w-md lg:max-w-lg bg-white rounded-2xl md:rounded-3xl lg:rounded-[40px] shadow-[0px_4px_35px_0px_rgba(0,0,0,0.08)] p-5 sm:p-6 md:p-8 my-8">
+          <div className="w-full max-w-xs sm:max-w-sm md:max-w-xl lg:max-w-xl bg-white rounded-2xl md:rounded-3xl lg:rounded-[40px] shadow-[0px_4px_35px_0px_rgba(0,0,0,0.08)] p-5 sm:p-6 md:p-8 my-8">
             <div className="mb-6 md:mb-8">
               <div className="flex items-center gap-2">
                 <p className="text-black text-xs md:text-sm font-normal">
                   Welcome to
                 </p>
-                <Image
-                  src="/OpticSmileText.png"
-                  width={120}
-                  height={35}
-                  alt="OpticSmile"
-                />
+                <span className="relative">
+                  Optic<span className="text-[#00A3AF]">Smile</span>
+                  <Image
+                    src={"/Smile.svg"}
+                    width={400}
+                    height={50}
+                    alt=""
+                    className="absolute left-0 -bottom-1.5 px-2"
+                  />
+                </span>
               </div>
             </div>
 
@@ -106,90 +136,216 @@ export default function RegisterPage() {
               Registration
             </h1>
 
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {[
-                {
-                  label: "Full Name",
-                  name: "fullName",
-                  type: "text",
-                  placeholder: "e.g Juan De La Cruz",
-                },
-                {
-                  label: "Email",
-                  name: "email",
-                  type: "email",
-                  placeholder: "you@email.com",
-                },
-                {
-                  label: "Mobile Number",
-                  name: "mobileNumber",
-                  type: "tel",
-                  placeholder: "09XX XXX XXXX",
-                },
-              ].map((field) => (
-                <div key={field.name}>
-                  <label className="block text-black text-xs md:text-sm font-normal mb-2">
-                    {field.label} <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type={field.type}
-                    name={field.name}
-                    value={formData[field.name as keyof typeof formData]}
-                    onChange={handleChange}
-                    placeholder={field.placeholder}
-                    className="w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all"
-                    required
-                  />
-                </div>
-              ))}
-
-              <div>
-                <label className="block text-black text-xs md:text-sm font-normal mb-2">
-                  Preferred Branch <span className="text-red-500">*</span>
-                </label>
-                <select
-                  name="branch"
-                  value={formData.branch}
-                  onChange={handleChange}
-                  className="w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm text-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all"
-                  required
-                >
-                  <option value="">Enter your address</option>
-                  <option value="branch1">Branch 1</option>
-                  <option value="branch2">Branch 2</option>
-                </select>
+            {error && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
               </div>
+            )}
 
-              <div>
-                <label className="block text-black text-xs md:text-sm font-normal mb-2">
-                  Password <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    name="password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    placeholder="Enter your password"
-                    className="w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] pr-12 transition-all"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#808080] hover:text-black"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-              </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit();
+              }}
+              className="flex flex-col gap-4"
+            >
+              <Field name="name">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [...new Set(
+                    errors
+                      .map((validationError) => validationError?.message)
+                      .filter((message): message is string => Boolean(message)),
+                  )];
+
+                  return (
+                    <div>
+                      <label className="block text-black text-xs md:text-sm font-normal mb-2">
+                        Full Name <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g Juan De La Cruz"
+                        className={clsx(
+                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
+                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                        )}
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        onBlur={field.handleBlur}
+                      />
+                      {isTouched && uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
+
+              <Field name="email">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [...new Set(
+                    errors
+                      .map((validationError) => validationError?.message)
+                      .filter((message): message is string => Boolean(message)),
+                  )];
+
+                  return (
+                    <div>
+                      <label className="block text-black text-xs md:text-sm font-normal mb-2">
+                        Email <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="email"
+                        placeholder="you@email.com"
+                        className={clsx(
+                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
+                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                        )}
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        onBlur={field.handleBlur}
+                      />
+                      {isTouched && uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
+
+              <Field name="mobileNumber">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [...new Set(
+                    errors
+                      .map((validationError) => validationError?.message)
+                      .filter((message): message is string => Boolean(message)),
+                  )];
+
+                  return (
+                    <div>
+                      <label className="block text-black text-xs md:text-sm font-normal mb-2">
+                        Mobile Number <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        placeholder="09XXXXXXXXX"
+                        className={clsx(
+                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
+                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                        )}
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        onBlur={field.handleBlur}
+                      />
+                      {isTouched && uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
+
+              <Field name="branch">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [...new Set(
+                    errors
+                      .map((validationError) => validationError?.message)
+                      .filter((message): message is string => Boolean(message)),
+                  )];
+
+                  return (
+                    <div>
+                      <label className="block text-black text-xs md:text-sm font-normal mb-2">
+                        Preferred Branch <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        value={field.state.value}
+                        onChange={(e) => field.handleChange(e.target.value)}
+                        onBlur={field.handleBlur}
+                        className={clsx(
+                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm text-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
+                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                        )}
+                      >
+                        <option value="">Select your preferred branch</option>
+                        <option value="branch1">Branch 1</option>
+                        <option value="branch2">Branch 2</option>
+                      </select>
+                      {isTouched && uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
+
+              <Field name="password">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [...new Set(
+                    errors
+                      .map((validationError) => validationError?.message)
+                      .filter((message): message is string => Boolean(message)),
+                  )];
+
+                  return (
+                    <div>
+                      <label className="block text-black text-xs md:text-sm font-normal mb-2">
+                        Password <span className="text-red-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Enter your password"
+                          className={clsx(
+                            "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] pr-12 transition-all",
+                            isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                          )}
+                          value={field.state.value}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                          onBlur={field.handleBlur}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#808080] hover:text-black"
+                        >
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                      {isTouched && uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
 
               <button
                 type="submit"
                 disabled={loading}
                 className="w-full h-12 md:h-14 bg-[#1976D2] hover:bg-[#1565c0] text-white font-medium text-sm md:text-base rounded-[10px] shadow-[0px_4px_19px_0px_rgba(119,147,65,0.3)] mt-4 md:mt-6 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {loading ? "Signing in..." : "Sign in"}
+                {loading ? "Signing up..." : "Sign up"}
               </button>
             </form>
 
