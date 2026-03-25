@@ -13,7 +13,7 @@ export default function RegisterPage() {
   const formSchema = z.object({
     name: z.string().min(1, "Full name is required"),
     branch: z.string().min(1, "Preferred branch is required"),
-    mobileNumber: z
+    phone: z
       .string()
       .min(1, "Mobile number is required")
       .regex(/^09\d{9}$/, "Mobile number must be in the format 09XXXXXXXXX"),
@@ -35,7 +35,7 @@ export default function RegisterPage() {
     defaultValues: {
       name: "",
       branch: "",
-      mobileNumber: "",
+      phone: "",
       email: "",
       password: "",
     },
@@ -221,7 +221,7 @@ export default function RegisterPage() {
                 }}
               </Field>
 
-              <Field name="mobileNumber">
+              <Field name="phone">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
                   const uniqueErrorMessages = [...new Set(
