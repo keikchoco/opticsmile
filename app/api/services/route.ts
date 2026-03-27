@@ -9,7 +9,14 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const branchId = String(searchParams.get("branchId") ?? "").trim();
+  const requestedBranchId = String(searchParams.get("branchId") ?? "").trim();
+
+  const branchId = (() => {
+    if (session.role === "staff") {
+      return requestedBranchId || session.branchId || "";
+    }
+    return requestedBranchId;
+  })();
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
