@@ -4,7 +4,7 @@ import { createServiceForBranch, servicesForBranch } from "@/lib/queries";
 
 export async function GET(req: Request) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff" && session.role !== "patient")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -15,13 +15,22 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
   }
 
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+    if (branchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  }
+
   const services = await servicesForBranch(branchId);
   return NextResponse.json(services);
 }
 
 export async function POST(req: Request) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -33,6 +42,15 @@ export async function POST(req: Request) {
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+    if (branchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
   }
 
   if (!name.trim()) {

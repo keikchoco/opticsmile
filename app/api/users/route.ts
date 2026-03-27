@@ -23,12 +23,19 @@ function escapeRegExp(value: string) {
 
 export async function GET() {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const db = await getDb();
-  const userDocs = await db.collection("users").find().sort({ name: 1 }).limit(500).toArray();
+  const staffBranchObjectId = session.role === "staff" ? asObjectId(session.branchId) : null;
+  if (session.role === "staff" && !staffBranchObjectId) {
+    return NextResponse.json([]);
+  }
+
+  const filter = session.role === "admin" ? {} : { branch_id: staffBranchObjectId };
+
+  const userDocs = await db.collection("users").find(filter).sort({ name: 1 }).limit(500).toArray();
 
   const users = userDocs.map((user) => ({
     id: user._id.toHexString(),
@@ -44,7 +51,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -69,9 +76,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid role." }, { status: 400 });
   }
 
-  const branchObjectId = asObjectId(branchIdRaw);
-  if (branchIdRaw && !branchObjectId) {
+  if (session.role === "staff" && role === "admin") {
+    return NextResponse.json({ error: "Staff cannot create admin users." }, { status: 403 });
+  }
+
+  const effectiveBranchId = session.role === "staff" ? session.branchId : branchIdRaw;
+  const branchObjectId = asObjectId(effectiveBranchId);
+  if (effectiveBranchId && !branchObjectId) {
     return NextResponse.json({ error: "Invalid branch ID." }, { status: 400 });
+  }
+
+  if (session.role === "staff" && !branchObjectId) {
+    return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
   }
 
   const db = await getDb();

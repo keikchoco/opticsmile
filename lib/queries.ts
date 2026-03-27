@@ -37,6 +37,100 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function parseDateOnly(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+
+  const [yearRaw, monthRaw, dayRaw] = value.split("-");
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  const day = Number(dayRaw);
+
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return null;
+  }
+
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+function bookingWindowEnd() {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() + 2, now.getDate(), 23, 59, 59, 999);
+}
+
+function isAllowedBookingDate(date: Date) {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  if (date.getTime() < todayStart.getTime()) {
+    return false;
+  }
+
+  if (date.getDay() === 0) {
+    return false;
+  }
+
+  return date.getTime() <= bookingWindowEnd().getTime();
+}
+
+function buildClinicTimeSlots(date: string) {
+  const parsedDate = parseDateOnly(date);
+  if (!parsedDate) {
+    return [];
+  }
+
+  if (!isAllowedBookingDate(parsedDate)) {
+    return [];
+  }
+
+  const slots: string[] = [];
+  for (let hour = 9; hour <= 16; hour += 1) {
+    for (const minute of [0, 30]) {
+      const hourString = String(hour).padStart(2, "0");
+      const minuteString = String(minute).padStart(2, "0");
+      slots.push(`${date}T${hourString}:${minuteString}`);
+    }
+  }
+
+  return slots;
+}
+
+function addMinutes(slot: string, minutes: number) {
+  const value = new Date(slot);
+  value.setMinutes(value.getMinutes() + minutes);
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  const hour = String(value.getHours()).padStart(2, "0");
+  const minute = String(value.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+function expandOccupiedSlots(startSlot: string, durationMinutes: number) {
+  const safeDuration = Math.max(30, durationMinutes);
+  const blocks = Math.max(1, Math.ceil(safeDuration / 30));
+  const slots: string[] = [];
+  for (let index = 0; index < blocks; index += 1) {
+    slots.push(addMinutes(startSlot, index * 30));
+  }
+  return slots;
+}
+
+function hasContiguousSlots(startSlot: string, requiredMinutes: number, allowedSet: Set<string>) {
+  const needed = expandOccupiedSlots(startSlot, requiredMinutes);
+  return needed.every((slot) => allowedSet.has(slot));
+}
+
 export async function findUserByEmail(email: string) {
   const db = await getDb();
   return db.collection("users").findOne({ email });
@@ -403,27 +497,201 @@ export async function allDentists() {
   });
 }
 
+export async function usersForBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  if (!branchObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("users")
+    .find({ branch_id: branchObjectId }, { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1 } })
+    .sort({ name: 1 })
+    .toArray();
+
+  return rows.map((row) => {
+    const mapped = mapId(
+      row as {
+        _id: ObjectId;
+        name?: string;
+        email?: string;
+        role?: Role;
+        phone?: string;
+        branch_id?: ObjectId | null;
+      },
+    );
+    return {
+      ...mapped,
+      name: String((row as { name?: string }).name ?? ""),
+      email: String((row as { email?: string }).email ?? ""),
+      role: String((row as { role?: string }).role ?? "patient") as Role,
+      phone: String((row as { phone?: string }).phone ?? ""),
+      branchId: objectIdOrNull((row as { branch_id?: ObjectId | null }).branch_id ?? null),
+    };
+  });
+}
+
+export async function patientsForBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  if (!branchObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("appointments")
+    .aggregate([
+      { $match: { branch_id: branchObjectId } },
+      {
+        $lookup: {
+          from: "users",
+          localField: "patient_id",
+          foreignField: "_id",
+          as: "patient_user",
+        },
+      },
+      { $unwind: "$patient_user" },
+      {
+        $group: {
+          _id: "$patient_user._id",
+          name: { $first: "$patient_user.name" },
+          email: { $first: "$patient_user.email" },
+          phone: { $first: "$patient_user.phone" },
+        },
+      },
+      { $sort: { name: 1 } },
+    ])
+    .toArray();
+
+  return rows.map((row) => ({
+    id: (row as { _id: ObjectId })._id.toHexString(),
+    name: String((row as { name?: string }).name ?? ""),
+    email: String((row as { email?: string }).email ?? ""),
+    phone: String((row as { phone?: string }).phone ?? ""),
+  }));
+}
+
 export async function createAppointment(input: {
   patientId: string;
   dentistId: string;
   branchId: string;
+  serviceId: string;
   date: string;
+  patientDetails: {
+    name: string;
+    relationship: string;
+    notes: string;
+  };
 }) {
   const db = await getDb();
   const patientId = asObjectId(input.patientId);
   const dentistId = asObjectId(input.dentistId);
   const branchId = asObjectId(input.branchId);
+  const serviceId = asObjectId(input.serviceId);
 
-  if (!patientId || !dentistId || !branchId) {
+  if (!patientId || !dentistId || !branchId || !serviceId) {
     throw new Error("Invalid identifiers supplied.");
   }
 
-  const conflict = await db.collection("appointments").findOne({
-    dentist_id: dentistId,
-    appointment_date: input.date,
-  });
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.date)) {
+    throw new Error("Invalid appointment date format.");
+  }
 
-  if (conflict) {
+  const slotDate = input.date.slice(0, 10);
+  const parsedSlotDate = parseDateOnly(slotDate);
+  if (!parsedSlotDate) {
+    throw new Error("Invalid appointment date.");
+  }
+
+  if (parsedSlotDate.getDay() === 0) {
+    throw new Error("Clinic is closed on Sundays.");
+  }
+
+  if (parsedSlotDate.getTime() > bookingWindowEnd().getTime()) {
+    throw new Error("You can only book up to 2 months in advance.");
+  }
+
+  const allowedSlots = buildClinicTimeSlots(slotDate);
+  if (!allowedSlots.includes(input.date)) {
+    throw new Error("Selected time is outside clinic operating hours.");
+  }
+
+  if (new Date(input.date).getTime() <= Date.now()) {
+    throw new Error("Please select a future time slot.");
+  }
+
+  const serviceDoc = await db.collection("services").findOne(
+    { _id: serviceId, branch_id: branchId },
+    { projection: { duration_minutes: 1 } },
+  );
+
+  if (!serviceDoc) {
+    throw new Error("Selected service is not available in this branch.");
+  }
+
+  const serviceDurationMinutes = Number((serviceDoc as { duration_minutes?: number }).duration_minutes ?? 30);
+  if (!Number.isInteger(serviceDurationMinutes) || serviceDurationMinutes <= 0 || serviceDurationMinutes % 30 !== 0) {
+    throw new Error("Selected service has an invalid duration.");
+  }
+
+  const startSlotsForAppointment = expandOccupiedSlots(input.date, serviceDurationMinutes);
+  if (!startSlotsForAppointment.every((slot) => allowedSlots.includes(slot))) {
+    throw new Error("Selected time range is outside clinic operating hours.");
+  }
+
+  const dentistExistsInBranch = await db.collection("users").countDocuments(
+    {
+      _id: dentistId,
+      role: "dentist",
+      branch_id: branchId,
+    },
+    { limit: 1 },
+  );
+
+  if (dentistExistsInBranch === 0) {
+    throw new Error("Selected dentist is not assigned to this branch.");
+  }
+
+  const dayAppointments = await db
+    .collection("appointments")
+    .aggregate([
+      {
+        $match: {
+          dentist_id: dentistId,
+          status: { $ne: "cancelled" },
+          appointment_date: {
+            $gte: `${slotDate}T00:00`,
+            $lte: `${slotDate}T23:59`,
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: "services",
+          localField: "service_id",
+          foreignField: "_id",
+          as: "service_doc",
+        },
+      },
+      { $unwind: { path: "$service_doc", preserveNullAndEmptyArrays: true } },
+      { $project: { appointment_date: 1, duration_minutes: "$service_doc.duration_minutes" } },
+    ])
+    .toArray();
+
+  const occupied = new Set<string>();
+  for (const row of dayAppointments) {
+    const currentDate = String((row as { appointment_date?: string }).appointment_date ?? "").slice(0, 16);
+    if (!currentDate) {
+      continue;
+    }
+    const duration = Number((row as { duration_minutes?: number }).duration_minutes ?? 30);
+    for (const slot of expandOccupiedSlots(currentDate, Number.isFinite(duration) ? duration : 30)) {
+      occupied.add(slot);
+    }
+  }
+
+  if (startSlotsForAppointment.some((slot) => occupied.has(slot))) {
     throw new Error("This slot is already taken.");
   }
 
@@ -431,11 +699,120 @@ export async function createAppointment(input: {
     patient_id: patientId,
     dentist_id: dentistId,
     branch_id: branchId,
+    service_id: serviceId,
     appointment_date: input.date,
     status: "pending",
+    booking_for_name: input.patientDetails.name,
+    booking_for_relationship: input.patientDetails.relationship,
+    booking_for_notes: input.patientDetails.notes,
   });
 
   return result.insertedId.toHexString();
+}
+
+export async function availableSlotsForDentistByDate(input: {
+  dentistId: string;
+  branchId: string;
+  serviceId: string;
+  date: string;
+}) {
+  const db = await getDb();
+  const dentistId = asObjectId(input.dentistId);
+  const branchId = asObjectId(input.branchId);
+  const serviceId = asObjectId(input.serviceId);
+
+  if (!dentistId || !branchId || !serviceId) {
+    return [];
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
+    return [];
+  }
+
+  const dentistExistsInBranch = await db.collection("users").countDocuments(
+    {
+      _id: dentistId,
+      role: "dentist",
+      branch_id: branchId,
+    },
+    { limit: 1 },
+  );
+
+  if (dentistExistsInBranch === 0) {
+    return [];
+  }
+
+  const serviceDoc = await db.collection("services").findOne(
+    { _id: serviceId, branch_id: branchId },
+    { projection: { duration_minutes: 1 } },
+  );
+
+  if (!serviceDoc) {
+    return [];
+  }
+
+  const serviceDurationMinutes = Number((serviceDoc as { duration_minutes?: number }).duration_minutes ?? 30);
+  if (!Number.isInteger(serviceDurationMinutes) || serviceDurationMinutes <= 0 || serviceDurationMinutes % 30 !== 0) {
+    return [];
+  }
+
+  const allSlots = buildClinicTimeSlots(input.date);
+  const allSlotsSet = new Set(allSlots);
+  const bookedRows = await db
+    .collection("appointments")
+    .aggregate([
+      {
+        $match: {
+          dentist_id: dentistId,
+          status: { $ne: "cancelled" },
+          appointment_date: {
+            $gte: `${input.date}T00:00`,
+            $lte: `${input.date}T23:59`,
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: "services",
+          localField: "service_id",
+          foreignField: "_id",
+          as: "service_doc",
+        },
+      },
+      { $unwind: { path: "$service_doc", preserveNullAndEmptyArrays: true } },
+      { $project: { appointment_date: 1, duration_minutes: "$service_doc.duration_minutes" } },
+    ])
+    .toArray();
+
+  const occupiedSet = new Set<string>();
+  for (const row of bookedRows) {
+    const appointmentDate = String((row as { appointment_date?: string }).appointment_date ?? "").slice(0, 16);
+    if (!appointmentDate) {
+      continue;
+    }
+    const duration = Number((row as { duration_minutes?: number }).duration_minutes ?? 30);
+    for (const slot of expandOccupiedSlots(appointmentDate, Number.isFinite(duration) ? duration : 30)) {
+      occupiedSet.add(slot);
+    }
+  }
+
+  const now = new Date();
+  return allSlots.filter((slot) => {
+    if (occupiedSet.has(slot)) {
+      return false;
+    }
+
+    if (!hasContiguousSlots(slot, serviceDurationMinutes, allSlotsSet)) {
+      return false;
+    }
+
+    const slotEnd = addMinutes(slot, serviceDurationMinutes);
+    if (!expandOccupiedSlots(slot, serviceDurationMinutes).every((slotPart) => !occupiedSet.has(slotPart))) {
+      return false;
+    }
+
+    return new Date(slot).getTime() > now.getTime() && new Date(slotEnd).getTime() > now.getTime();
+  });
 }
 
 export async function appointmentsForPatient(patientId: string) {
@@ -522,6 +899,91 @@ export async function appointmentsForDentist(dentistId: string) {
       branch: appointment.branch_doc?.name ?? null,
     };
   });
+}
+
+export async function appointmentsForBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  if (!branchObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("appointments")
+    .aggregate([
+      { $match: { branch_id: branchObjectId } },
+      { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
+      { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
+      { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+      { $unwind: { path: "$patient_user", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$dentist_user", preserveNullAndEmptyArrays: true } },
+      { $unwind: { path: "$branch_doc", preserveNullAndEmptyArrays: true } },
+      { $sort: { appointment_date: -1 } },
+    ])
+    .toArray();
+
+  return rows.map((row) => {
+    const appointment = row as {
+      _id: ObjectId;
+      appointment_date?: string;
+      status?: AppointmentStatus;
+      patient_id?: ObjectId;
+      dentist_id?: ObjectId;
+      branch_id?: ObjectId;
+      patient_user?: { name?: string };
+      dentist_user?: { name?: string };
+      branch_doc?: { name?: string };
+    };
+    return {
+      id: appointment._id.toHexString(),
+      appointment_date: String(appointment.appointment_date ?? ""),
+      status: (appointment.status ?? "pending") as AppointmentStatus,
+      patient_id: objectIdOrNull(appointment.patient_id),
+      dentist_id: objectIdOrNull(appointment.dentist_id),
+      branch_id: objectIdOrNull(appointment.branch_id),
+      patient: appointment.patient_user?.name ?? null,
+      dentist: appointment.dentist_user?.name ?? null,
+      branch: appointment.branch_doc?.name ?? null,
+    };
+  });
+}
+
+export async function appointmentBelongsToDentist(appointmentId: string, dentistId: string) {
+  const db = await getDb();
+  const appointmentObjectId = asObjectId(appointmentId);
+  const dentistObjectId = asObjectId(dentistId);
+  if (!appointmentObjectId || !dentistObjectId) {
+    return false;
+  }
+
+  const count = await db.collection("appointments").countDocuments(
+    {
+      _id: appointmentObjectId,
+      dentist_id: dentistObjectId,
+    },
+    { limit: 1 },
+  );
+
+  return count > 0;
+}
+
+export async function appointmentBelongsToBranch(appointmentId: string, branchId: string) {
+  const db = await getDb();
+  const appointmentObjectId = asObjectId(appointmentId);
+  const branchObjectId = asObjectId(branchId);
+  if (!appointmentObjectId || !branchObjectId) {
+    return false;
+  }
+
+  const count = await db.collection("appointments").countDocuments(
+    {
+      _id: appointmentObjectId,
+      branch_id: branchObjectId,
+    },
+    { limit: 1 },
+  );
+
+  return count > 0;
 }
 
 export async function appointmentsAll() {

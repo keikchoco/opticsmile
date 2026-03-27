@@ -14,22 +14,27 @@ export default async function PatientHomePage() {
   ]);
 
   return (
-    <div>
-      <h1 className="text-3xl font-semibold mb-6">Welcome, {session.name}</h1>
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-xl bg-white p-6 shadow-sm">
-          <p className="text-sm text-slate-500">Upcoming</p>
-          <p className="text-3xl font-semibold">{upcoming}</p>
-        </div>
-        <div className="rounded-xl bg-white p-6 shadow-sm">
-          <p className="text-sm text-slate-500">Completed</p>
-          <p className="text-3xl font-semibold">{completed}</p>
-        </div>
-        <div className="rounded-xl bg-white p-6 shadow-sm">
-          <p className="text-sm text-slate-500">Balance</p>
-          <p className="text-3xl font-semibold">PHP {balance.toFixed(2)}</p>
-        </div>
+    <div className="space-y-6">
+      <section className="rounded-3xl border border-[#cfe4ff] bg-[radial-gradient(circle_at_15%_20%,#ffffff_0%,#eaf4ff_55%,#d8eaff_100%)] p-6 shadow-sm sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#2f5f95]">Patient Dashboard</p>
+        <h1 className="mt-3 text-3xl font-semibold text-[#123e70] sm:text-4xl">Welcome, {session.name}</h1>
+        <p className="mt-2 text-sm text-[#4b6f94] sm:text-base">Track your appointments, treatment progress, and account balance.</p>
+      </section>
+
+      <section className="grid gap-4 md:grid-cols-3">
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-6 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6f84a0]">Upcoming</p>
+          <p className="mt-2 text-3xl font-semibold text-[#123e70]">{upcoming}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-6 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6f84a0]">Completed</p>
+          <p className="mt-2 text-3xl font-semibold text-[#123e70]">{completed}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-6 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6f84a0]">Balance</p>
+          <p className="mt-2 text-3xl font-semibold text-[#123e70]">PHP {balance.toFixed(2)}</p>
+        </article>
+        </section>
       </div>
-    </div>
   );
 }

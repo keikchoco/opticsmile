@@ -4,7 +4,7 @@ import { deleteServiceForBranch, updateServiceForBranch } from "@/lib/queries";
 
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -23,6 +23,15 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+    if (branchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
   }
 
   if (!name) {
@@ -51,7 +60,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
 export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -66,6 +75,15 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+    if (branchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
   }
 
   try {

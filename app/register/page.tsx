@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -10,9 +10,14 @@ import z from "zod";
 import clsx from "clsx";
 
 export default function RegisterPage() {
+  type BranchOption = {
+    id: string;
+    name: string;
+  };
+
   const formSchema = z.object({
     name: z.string().min(1, "Full name is required"),
-    branch: z.string().min(1, "Preferred branch is required"),
+    branchId: z.string().min(1, "Preferred branch is required"),
     phone: z
       .string()
       .min(1, "Mobile number is required")
@@ -23,18 +28,69 @@ export default function RegisterPage() {
       .min(8, "Password must be at least 8 characters")
       .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
       .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-      .regex(/[@$!%*?&]/, "Password must contain at least one special character"),
+      .regex(
+        /[@$!%*?&]/,
+        "Password must contain at least one special character",
+      ),
   });
 
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+  const [branches, setBranches] = useState<BranchOption[]>([]);
   const [error, setError] = useState("");
   const router = useRouter();
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadBranches() {
+      setBranchesLoading(true);
+      try {
+        const response = await fetch("/api/branches");
+        const body = (await response.json().catch(() => [])) as
+          | Array<{ id?: string; name?: string }>
+          | { error?: string };
+
+        if (!response.ok || !Array.isArray(body)) {
+          const message = !Array.isArray(body) ? body.error : undefined;
+          throw new Error(message ?? "Failed to load branches.");
+        }
+
+        if (!mounted) {
+          return;
+        }
+
+        setBranches(
+          body
+            .map((branch) => ({
+              id: String(branch.id ?? "").trim(),
+              name: String(branch.name ?? "").trim(),
+            }))
+            .filter((branch) => branch.id && branch.name),
+        );
+      } catch {
+        if (mounted) {
+          setBranches([]);
+        }
+      } finally {
+        if (mounted) {
+          setBranchesLoading(false);
+        }
+      }
+    }
+
+    void loadBranches();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const { Field, handleSubmit } = useForm({
     defaultValues: {
       name: "",
-      branch: "",
+      branchId: "",
       phone: "",
       email: "",
       password: "",
@@ -46,9 +102,9 @@ export default function RegisterPage() {
       console.log("Submitting form with values:", value);
       try {
         const response = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(value),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(value),
         });
 
         if (response.ok) {
@@ -152,11 +208,15 @@ export default function RegisterPage() {
               <Field name="name">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
-                  const uniqueErrorMessages = [...new Set(
-                    errors
-                      .map((validationError) => validationError?.message)
-                      .filter((message): message is string => Boolean(message)),
-                  )];
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
 
                   return (
                     <div>
@@ -168,13 +228,16 @@ export default function RegisterPage() {
                         placeholder="e.g Juan De La Cruz"
                         className={clsx(
                           "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
-                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                          isTouched &&
+                            errors.length > 0 &&
+                            "border-red-500 focus:ring-red-500",
                         )}
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                       />
-                      {isTouched && uniqueErrorMessages.length > 0 &&
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
                         uniqueErrorMessages.map((message, index) => (
                           <p key={index} className="mt-2 text-xs text-red-500">
                             {message}
@@ -188,11 +251,15 @@ export default function RegisterPage() {
               <Field name="email">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
-                  const uniqueErrorMessages = [...new Set(
-                    errors
-                      .map((validationError) => validationError?.message)
-                      .filter((message): message is string => Boolean(message)),
-                  )];
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
 
                   return (
                     <div>
@@ -204,13 +271,16 @@ export default function RegisterPage() {
                         placeholder="you@email.com"
                         className={clsx(
                           "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
-                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                          isTouched &&
+                            errors.length > 0 &&
+                            "border-red-500 focus:ring-red-500",
                         )}
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                       />
-                      {isTouched && uniqueErrorMessages.length > 0 &&
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
                         uniqueErrorMessages.map((message, index) => (
                           <p key={index} className="mt-2 text-xs text-red-500">
                             {message}
@@ -224,11 +294,15 @@ export default function RegisterPage() {
               <Field name="phone">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
-                  const uniqueErrorMessages = [...new Set(
-                    errors
-                      .map((validationError) => validationError?.message)
-                      .filter((message): message is string => Boolean(message)),
-                  )];
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
 
                   return (
                     <div>
@@ -240,13 +314,16 @@ export default function RegisterPage() {
                         placeholder="09XXXXXXXXX"
                         className={clsx(
                           "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
-                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                          isTouched &&
+                            errors.length > 0 &&
+                            "border-red-500 focus:ring-red-500",
                         )}
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                       />
-                      {isTouched && uniqueErrorMessages.length > 0 &&
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
                         uniqueErrorMessages.map((message, index) => (
                           <p key={index} className="mt-2 text-xs text-red-500">
                             {message}
@@ -257,14 +334,18 @@ export default function RegisterPage() {
                 }}
               </Field>
 
-              <Field name="branch">
+              <Field name="branchId">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
-                  const uniqueErrorMessages = [...new Set(
-                    errors
-                      .map((validationError) => validationError?.message)
-                      .filter((message): message is string => Boolean(message)),
-                  )];
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
 
                   return (
                     <div>
@@ -275,16 +356,30 @@ export default function RegisterPage() {
                         value={field.state.value}
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
+                        disabled={branchesLoading}
                         className={clsx(
-                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm text-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
-                          isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                          "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-[#1976D2] transition-all",
+                          branchesLoading
+                            ? "cursor-not-allowed bg-slate-100 text-slate-400"
+                            : "bg-white text-[#808080]",
+                          isTouched &&
+                            errors.length > 0 &&
+                            "border-red-500 focus:ring-red-500",
                         )}
                       >
-                        <option value="">Select your preferred branch</option>
-                        <option value="branch1">Branch 1</option>
-                        <option value="branch2">Branch 2</option>
+                        <option value="" disabled={branchesLoading}>
+                          {branchesLoading
+                            ? "Loading branches..."
+                            : "Select your preferred branch"}
+                        </option>
+                        {branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name}
+                          </option>
+                        ))}
                       </select>
-                      {isTouched && uniqueErrorMessages.length > 0 &&
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
                         uniqueErrorMessages.map((message, index) => (
                           <p key={index} className="mt-2 text-xs text-red-500">
                             {message}
@@ -298,11 +393,15 @@ export default function RegisterPage() {
               <Field name="password">
                 {(field) => {
                   const { errors, isTouched } = field.state.meta;
-                  const uniqueErrorMessages = [...new Set(
-                    errors
-                      .map((validationError) => validationError?.message)
-                      .filter((message): message is string => Boolean(message)),
-                  )];
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
 
                   return (
                     <div>
@@ -315,7 +414,9 @@ export default function RegisterPage() {
                           placeholder="Enter your password"
                           className={clsx(
                             "w-full h-12 md:h-14 px-5 md:px-6 py-3 border border-[#ADADAD] rounded-lg bg-white text-xs md:text-sm placeholder-[#808080] focus:outline-none focus:ring-2 focus:ring-[#1976D2] pr-12 transition-all",
-                            isTouched && errors.length > 0 && "border-red-500 focus:ring-red-500",
+                            isTouched &&
+                              errors.length > 0 &&
+                              "border-red-500 focus:ring-red-500",
                           )}
                           value={field.state.value}
                           onChange={(e) => field.handleChange(e.target.value)}
@@ -326,10 +427,15 @@ export default function RegisterPage() {
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-1/2 -translate-y-1/2 text-[#808080] hover:text-black"
                         >
-                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                          {showPassword ? (
+                            <EyeOff size={18} />
+                          ) : (
+                            <Eye size={18} />
+                          )}
                         </button>
                       </div>
-                      {isTouched && uniqueErrorMessages.length > 0 &&
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
                         uniqueErrorMessages.map((message, index) => (
                           <p key={index} className="mt-2 text-xs text-red-500">
                             {message}

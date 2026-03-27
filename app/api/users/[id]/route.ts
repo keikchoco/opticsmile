@@ -23,7 +23,7 @@ function escapeRegExp(value: string) {
 
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -50,23 +50,46 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     return NextResponse.json({ error: "Invalid role." }, { status: 400 });
   }
 
+  if (session.role === "staff" && role === "admin") {
+    return NextResponse.json({ error: "Staff cannot assign admin role." }, { status: 403 });
+  }
+
   if (password && password.length < 8) {
     return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
   }
 
-  const branchObjectId = asObjectId(branchIdRaw);
-  if (branchIdRaw && !branchObjectId) {
+  const effectiveBranchId = session.role === "staff" ? session.branchId : branchIdRaw;
+  const branchObjectId = asObjectId(effectiveBranchId);
+  if (effectiveBranchId && !branchObjectId) {
     return NextResponse.json({ error: "Invalid branch ID." }, { status: 400 });
+  }
+
+  if (session.role === "staff" && !branchObjectId) {
+    return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
   }
 
   const db = await getDb();
 
-  const existingUser = await db.collection("users").findOne({ _id: userObjectId }, { projection: { role: 1 } });
+  const existingUser = await db
+    .collection("users")
+    .findOne({ _id: userObjectId }, { projection: { role: 1, branch_id: 1 } });
   if (!existingUser) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
   const existingRole = String(existingUser.role ?? "") as Role;
+
+  if (session.role === "staff") {
+    const existingBranchId =
+      existingUser.branch_id instanceof ObjectId ? existingUser.branch_id.toHexString() : null;
+    if (!session.branchId || existingBranchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (existingRole === "admin") {
+      return NextResponse.json({ error: "Staff cannot update admin users." }, { status: 403 });
+    }
+  }
+
   if (existingRole === "admin" && role !== "admin") {
     const adminCount = await db.collection("users").countDocuments({ role: "admin" });
     if (adminCount <= 1) {
@@ -114,7 +137,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || session.role !== "admin") {
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -131,12 +154,26 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   const db = await getDb();
 
-  const existingUser = await db.collection("users").findOne({ _id: userObjectId }, { projection: { role: 1 } });
+  const existingUser = await db
+    .collection("users")
+    .findOne({ _id: userObjectId }, { projection: { role: 1, branch_id: 1 } });
   if (!existingUser) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
-  if (String(existingUser.role ?? "") === "admin") {
+  const existingRole = String(existingUser.role ?? "");
+  if (session.role === "staff") {
+    const existingBranchId =
+      existingUser.branch_id instanceof ObjectId ? existingUser.branch_id.toHexString() : null;
+    if (!session.branchId || existingBranchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (existingRole === "admin") {
+      return NextResponse.json({ error: "Staff cannot delete admin users." }, { status: 403 });
+    }
+  }
+
+  if (existingRole === "admin") {
     const adminCount = await db.collection("users").countDocuments({ role: "admin" });
     if (adminCount <= 1) {
       return NextResponse.json(

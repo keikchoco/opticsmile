@@ -34,6 +34,8 @@ type BranchRow = {
 type Props = {
   initialUsers: UserRow[];
   branches: BranchRow[];
+  allowedRoles?: Role[];
+  fixedBranchId?: string | null;
 };
 
 const roleOptions: Role[] = ["patient", "dentist", "staff", "admin"];
@@ -42,11 +44,19 @@ async function parseJson<T>(response: Response): Promise<T> {
   return (await response.json().catch(() => ({}))) as T;
 }
 
-export default function AdminUsersManager({ initialUsers, branches }: Props) {
+export default function AdminUsersManager({
+  initialUsers,
+  branches,
+  allowedRoles = roleOptions,
+  fixedBranchId = null,
+}: Props) {
+  const defaultRole = allowedRoles[0] ?? "patient";
+  const isBranchLocked = Boolean(fixedBranchId);
+
   const [users, setUsers] = useState(initialUsers);
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | Role>("all");
-  const [branchFilter, setBranchFilter] = useState<string>("all");
+  const [branchFilter, setBranchFilter] = useState<string>(fixedBranchId ?? "all");
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -57,24 +67,24 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
 
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
-  const [newRole, setNewRole] = useState<Role>("patient");
+  const [newRole, setNewRole] = useState<Role>(defaultRole);
   const [newPhone, setNewPhone] = useState("");
-  const [newBranchId, setNewBranchId] = useState("");
+  const [newBranchId, setNewBranchId] = useState(fixedBranchId ?? "");
   const [newPassword, setNewPassword] = useState("");
 
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
-  const [editRole, setEditRole] = useState<Role>("patient");
+  const [editRole, setEditRole] = useState<Role>(defaultRole);
   const [editPhone, setEditPhone] = useState("");
-  const [editBranchId, setEditBranchId] = useState("");
+  const [editBranchId, setEditBranchId] = useState(fixedBranchId ?? "");
   const [editPassword, setEditPassword] = useState("");
 
   const resetAddForm = () => {
     setNewName("");
     setNewEmail("");
-    setNewRole("patient");
+    setNewRole(defaultRole);
     setNewPhone("");
-    setNewBranchId("");
+    setNewBranchId(fixedBranchId ?? "");
     setNewPassword("");
   };
 
@@ -82,9 +92,9 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
     setSelectedUser(user);
     setEditName(user.name);
     setEditEmail(user.email);
-    setEditRole(user.role);
+    setEditRole(allowedRoles.includes(user.role) ? user.role : defaultRole);
     setEditPhone(user.phone);
-    setEditBranchId(user.branchId ?? "");
+    setEditBranchId(fixedBranchId ?? user.branchId ?? "");
     setEditPassword("");
     setIsEditOpen(true);
   };
@@ -94,9 +104,9 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
     setSelectedUser(null);
     setEditName("");
     setEditEmail("");
-    setEditRole("patient");
+    setEditRole(defaultRole);
     setEditPhone("");
-    setEditBranchId("");
+    setEditBranchId(fixedBranchId ?? "");
     setEditPassword("");
   };
 
@@ -115,7 +125,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
     const email = newEmail.trim();
     const password = newPassword.trim();
     const phone = newPhone.trim();
-    const branchId = newBranchId.trim();
+    const branchId = (fixedBranchId ?? newBranchId).trim();
 
     if (!name) {
       toast.error("Name is required.");
@@ -181,7 +191,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
     const name = editName.trim();
     const email = editEmail.trim();
     const phone = editPhone.trim();
-    const branchId = editBranchId.trim();
+    const branchId = (fixedBranchId ?? editBranchId).trim();
 
     if (!userId) {
       toast.error("No user selected.");
@@ -315,7 +325,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
   const clearFilters = () => {
     setQuery("");
     setRoleFilter("all");
-    setBranchFilter("all");
+    setBranchFilter(fixedBranchId ?? "all");
   };
 
   return (
@@ -345,7 +355,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
               className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
             >
               <option value="all">All roles</option>
-              {roleOptions.map((role) => (
+              {allowedRoles.map((role) => (
                 <option key={role} value={role}>
                   {role}
                 </option>
@@ -353,7 +363,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
             </select>
           </div>
 
-          <div>
+          {!isBranchLocked ? (
+            <div>
             <Label htmlFor="user-branch-filter" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[#6f84a0]">
               Branch
             </Label>
@@ -371,7 +382,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                 </option>
               ))}
             </select>
-          </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -419,7 +431,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                         onChange={(e) => setNewRole(e.target.value as Role)}
                         className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
                       >
-                        {roleOptions.map((role) => (
+                        {allowedRoles.map((role) => (
                           <option key={role} value={role}>
                             {role}
                           </option>
@@ -431,7 +443,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                       <Input id="new-user-phone" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
                     </div>
                   </div>
-                  <div className="grid gap-2">
+                  {!isBranchLocked ? (
+                    <div className="grid gap-2">
                     <Label htmlFor="new-user-branch">Branch (optional)</Label>
                     <select
                       id="new-user-branch"
@@ -446,7 +459,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                         </option>
                       ))}
                     </select>
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
                 <DialogFooter>
                   <Button type="button" variant="outline" onClick={() => setIsAddOpen(false)} disabled={busyUserId === "new"}>
@@ -573,7 +587,7 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                   onChange={(e) => setEditRole(e.target.value as Role)}
                   className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
                 >
-                  {roleOptions.map((role) => (
+                  {allowedRoles.map((role) => (
                     <option key={role} value={role}>
                       {role}
                     </option>
@@ -585,7 +599,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                 <Input id="edit-user-phone" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
               </div>
             </div>
-            <div className="grid gap-2">
+            {!isBranchLocked ? (
+              <div className="grid gap-2">
               <Label htmlFor="edit-user-branch">Branch (optional)</Label>
               <select
                 id="edit-user-branch"
@@ -600,7 +615,8 @@ export default function AdminUsersManager({ initialUsers, branches }: Props) {
                   </option>
                 ))}
               </select>
-            </div>
+              </div>
+            ) : null}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={closeEdit} disabled={busyUserId === selectedUser?.id}>
