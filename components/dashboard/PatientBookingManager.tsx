@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 type Branch = { id: string; name: string };
 type Dentist = { id: string; name: string };
 type Service = { id: string; name: string; price: number; durationMinutes: number };
+type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "unavailable" };
 
 type Props = {
   initialBranchId: string | null;
@@ -90,11 +91,43 @@ function toDisplaySlot(slot: string) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function toDisplayBookedDateTime(slot: string) {
+  const date = new Date(slot);
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function addMinutesToSlot(slot: string, minutes: number): string {
+  const date = new Date(slot);
+  date.setMinutes(date.getMinutes() + minutes);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+function getOccupiedSlots(startSlot: string, durationMinutes: number): Set<string> {
+  const occupied = new Set<string>();
+  const safeDuration = Math.max(30, durationMinutes);
+  const blocks = Math.ceil(safeDuration / 30);
+  for (let i = 0; i < blocks; i += 1) {
+    occupied.add(addMinutesToSlot(startSlot, i * 30));
+  }
+  return occupied;
+}
+
 export function PatientBookingManager({ initialBranchId, accountHolderName }: Props) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [dentists, setDentists] = useState<Dentist[]>([]);
   const [services, setServices] = useState<Service[]>([]);
-  const [slots, setSlots] = useState<string[]>([]);
+  const [slots, setSlots] = useState<SlotOption[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
 
   const [branchId, setBranchId] = useState("");
@@ -163,7 +196,30 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
     )
       .then((response) => response.json())
       .then((data) => {
-        const nextSlots = Array.isArray(data) ? data : [];
+        const nextSlots = Array.isArray(data)
+          ? data
+              .map((entry) => {
+                if (typeof entry === "string") {
+                  return { slot: entry, status: "available" as const };
+                }
+
+                const rawSlot = typeof entry?.slot === "string" ? entry.slot : "";
+                const rawStatus =
+                  entry?.status === "available" ||
+                  entry?.status === "booked" ||
+                  entry?.status === "overlap" ||
+                  entry?.status === "unavailable"
+                    ? entry.status
+                    : null;
+
+                if (!rawSlot || !rawStatus) {
+                  return null;
+                }
+
+                return { slot: rawSlot, status: rawStatus };
+              })
+              .filter((slot): slot is SlotOption => Boolean(slot))
+          : [];
         setSlots(nextSlots);
         setSelectedSlot("");
       })
@@ -183,6 +239,8 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
       setMessage("Please provide patient details for this booking.");
       return;
     }
+
+    const bookedSlot = selectedSlot;
 
     const res = await fetch("/api/appointments", {
       method: "POST",
@@ -206,7 +264,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
       return;
     }
 
-    setMessage("Appointment booked successfully.");
+    setMessage(`Appointment booked successfully for ${toDisplayBookedDateTime(bookedSlot)}.`);
     setSelectedDate("");
     setSelectedSlot("");
     setSlots([]);
@@ -216,7 +274,8 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   const serviceDisabled = !branchId;
   const dentistDisabled = !branchId || !serviceId;
   const dateDisabled = !dentistId;
-  const slotDisabled = !selectedDate || slotsLoading || slots.length === 0;
+  const hasAvailableSlot = slots.some((slot) => slot.status === "available");
+  const slotDisabled = !selectedDate || slotsLoading || !hasAvailableSlot;
   const calendarCells = buildCalendarGrid(monthCursor);
 
   return (
@@ -375,26 +434,63 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
           </p>
         </div>
 
-        <select
-          value={selectedSlot}
-          onChange={(e) => setSelectedSlot(e.target.value)}
-          className={`h-11 w-full rounded-md border px-3 text-sm transition ${
-            slotDisabled
-              ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
-              : "border-slate-200 bg-white text-slate-700"
-          }`}
-          required
-          disabled={slotDisabled}
-        >
-          <option value="">
-            {slotsLoading ? "Loading available slots..." : slots.length === 0 ? "No slots available" : "Select Time Slot"}
-          </option>
-          {slots.map((slot) => (
-            <option key={slot} value={slot}>
-              {toDisplaySlot(slot)}
-            </option>
-          ))}
-        </select>
+        <div className="rounded-xl border border-[#dbe8f8] bg-[#fbfdff] p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-[#123e70]">Time Selection (30-minute intervals)</p>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 font-medium text-emerald-700">Open</span>
+              <span className="rounded-full border border-red-200 bg-red-50 px-2 py-1 font-medium text-red-700">Booked</span>
+              <span className="rounded-full border border-slate-300 bg-slate-200 px-2 py-1 font-medium text-slate-600">Blocked</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {slots.length === 0 ? (
+              <p className="col-span-full rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                {slotsLoading
+                  ? "Loading available slots..."
+                  : selectedDate
+                    ? "No time slots found for this date."
+                    : "Pick a date to load time options."}
+              </p>
+            ) : (
+              slots.map((slot) => {
+                const isSelected = selectedSlot === slot.slot;
+                const isDisabled = slot.status !== "available";
+                const occupiedBySelected = selectedService ? getOccupiedSlots(selectedSlot, selectedService.durationMinutes).has(slot.slot) : false;
+                const isPartOfSelection = occupiedBySelected && isSelected !== true;
+
+                const buttonClass = isSelected
+                  ? "border-[#1a73e8] bg-[#1a73e8] text-white shadow-[0_0_0_2px_rgba(26,115,232,0.18)]"
+                  : isPartOfSelection
+                    ? "border-[#9fc0e8] bg-[#e8f1ff] text-[#1a5fbf]"
+                    : slot.status === "booked"
+                      ? "cursor-not-allowed border-red-200 bg-red-100 text-red-700"
+                      : slot.status === "available"
+                        ? "border-[#cfe0f5] bg-white text-[#1f3d63] hover:-translate-y-[1px] hover:border-[#9fc0e8] hover:bg-[#f4f9ff]"
+                        : "cursor-not-allowed border-slate-300 bg-slate-300/60 text-slate-600 opacity-70";
+
+                return (
+                  <button
+                    key={slot.slot}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => setSelectedSlot(slot.slot)}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${buttonClass}`}
+                  >
+                    {slot.status === "booked" ? `${toDisplaySlot(slot.slot)} (Booked)` : toDisplaySlot(slot.slot)}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {slotDisabled ? (
+            <p className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+              Select a different date, service, or dentist to find open slots.
+            </p>
+          ) : null}
+        </div>
 
         <div className="rounded-xl border border-[#dbe8f8] bg-[#f8fbff] p-4">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Patient Details</p>

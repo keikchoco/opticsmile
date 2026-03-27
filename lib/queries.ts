@@ -797,21 +797,28 @@ export async function availableSlotsForDentistByDate(input: {
   }
 
   const now = new Date();
-  return allSlots.filter((slot) => {
-    if (occupiedSet.has(slot)) {
-      return false;
-    }
-
-    if (!hasContiguousSlots(slot, serviceDurationMinutes, allSlotsSet)) {
-      return false;
-    }
-
+  return allSlots.map((slot) => {
+    const isBookedStart = occupiedSet.has(slot);
+    const hasEnoughClinicBlocks = hasContiguousSlots(slot, serviceDurationMinutes, allSlotsSet);
+    const overlapsWithExisting =
+      hasEnoughClinicBlocks &&
+      !expandOccupiedSlots(slot, serviceDurationMinutes).every((slotPart) => !occupiedSet.has(slotPart));
     const slotEnd = addMinutes(slot, serviceDurationMinutes);
-    if (!expandOccupiedSlots(slot, serviceDurationMinutes).every((slotPart) => !occupiedSet.has(slotPart))) {
-      return false;
+    const isFutureRange = new Date(slot).getTime() > now.getTime() && new Date(slotEnd).getTime() > now.getTime();
+
+    if (isBookedStart) {
+      return { slot, status: "booked" as const };
     }
 
-    return new Date(slot).getTime() > now.getTime() && new Date(slotEnd).getTime() > now.getTime();
+    if (!hasEnoughClinicBlocks || overlapsWithExisting) {
+      return { slot, status: "overlap" as const };
+    }
+
+    if (!isFutureRange) {
+      return { slot, status: "unavailable" as const };
+    }
+
+    return { slot, status: "available" as const };
   });
 }
 

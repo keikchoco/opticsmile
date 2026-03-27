@@ -92,3 +92,30 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
   return NextResponse.json({ error: "No supported update payload supplied." }, { status: 400 });
 }
+
+export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || (session.role !== "staff" && session.role !== "admin")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const appointmentId = String(id).trim();
+  if (!appointmentId) {
+    return NextResponse.json({ error: "Invalid appointment ID." }, { status: 400 });
+  }
+
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+
+    const inBranch = await appointmentBelongsToBranch(appointmentId, session.branchId);
+    if (!inBranch) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  }
+
+  await updateAppointmentStatus(appointmentId, "cancelled");
+  return NextResponse.json({ ok: true });
+}

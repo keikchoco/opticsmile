@@ -3,6 +3,17 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { ComboBox, type ComboBoxOption } from "@/components/ui/combobox";
+import { Plus } from "lucide-react";
 
 type Appointment = {
   id: string;
@@ -15,6 +26,8 @@ type Appointment = {
 };
 
 type Dentist = { id: string; name: string };
+type Service = { id: string; name: string; durationMinutes: number };
+type Patient = { id: string; name: string };
 
 const statusOptions = ["pending", "confirmed", "completed", "cancelled"] as const;
 
@@ -28,16 +41,36 @@ function statusChipClass(status: string) {
 export default function StaffAppointmentsPage() {
   const [rows, setRows] = useState<Appointment[]>([]);
   const [dentists, setDentists] = useState<Dentist[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [patients, setPatients] = useState<Patient[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | string>("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    patientId: "",
+    dentistId: "",
+    serviceId: "",
+    date: "",
+    time: "09:00",
+    notes: "",
+  });
+
   async function load() {
     setLoading(true);
     try {
-      const [appointmentsRes, dentistsRes] = await Promise.all([fetch("/api/appointments"), fetch("/api/dentists")]);
+      const [appointmentsRes, dentistsRes, servicesRes, patientsRes] = await Promise.all([
+        fetch("/api/appointments"),
+        fetch("/api/dentists"),
+        fetch("/api/services"),
+        fetch("/api/patients"),
+      ]);
       const appointmentsBody = (await appointmentsRes.json().catch(() => [])) as Appointment[] | { error?: string };
       const dentistsBody = (await dentistsRes.json().catch(() => [])) as Dentist[] | { error?: string };
+      const servicesBody = (await servicesRes.json().catch(() => [])) as Service[] | { error?: string };
+      const patientsBody = (await patientsRes.json().catch(() => [])) as Patient[] | { error?: string };
 
       if (!appointmentsRes.ok || !Array.isArray(appointmentsBody)) {
         const message = !Array.isArray(appointmentsBody) ? appointmentsBody.error : undefined;
@@ -49,13 +82,67 @@ export default function StaffAppointmentsPage() {
         throw new Error(message ?? "Failed to load dentists.");
       }
 
+      if (!servicesRes.ok || !Array.isArray(servicesBody)) {
+        const message = !Array.isArray(servicesBody) ? servicesBody.error : undefined;
+        throw new Error(message ?? "Failed to load services.");
+      }
+
       setRows(appointmentsBody);
       setDentists(dentistsBody);
+      setServices(servicesBody);
+      setPatients(Array.isArray(patientsBody) ? patientsBody : []);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load data.";
       toast.error(message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateWalkIn() {
+    if (!createForm.patientId || !createForm.dentistId || !createForm.serviceId || !createForm.date || !createForm.time) {
+      toast.error("Please fill in all required fields");
+      return;
+    }
+
+    setIsCreating(true);
+    try {
+      const appointmentDateTime = `${createForm.date}T${createForm.time}`;
+      // Need to get session/branchId  - for now use window or pass via props
+      // This will be filled in by server action or from context
+      const response = await fetch("/api/appointments/walkin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patientId: createForm.patientId,
+          branchId: "placeholder", // Will be replaced by server session
+          dentistId: createForm.dentistId,
+          serviceId: createForm.serviceId,
+          date: appointmentDateTime,
+          notes: createForm.notes.trim(),
+        }),
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Failed to create walk-in appointment");
+      }
+
+      toast.success("Walk-in appointment created successfully");
+      setIsCreateOpen(false);
+      setCreateForm({
+        patientId: "",
+        dentistId: "",
+        serviceId: "",
+        date: "",
+        time: "09:00",
+        notes: "",
+      });
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create appointment");
+    } finally {
+      setIsCreating(false);
     }
   }
 
@@ -138,7 +225,7 @@ export default function StaffAppointmentsPage() {
       </section>
 
       <section className="rounded-2xl border border-[#dbe8f8] bg-white p-4 shadow-sm sm:p-5">
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-4">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -157,10 +244,116 @@ export default function StaffAppointmentsPage() {
               </option>
             ))}
           </select>
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-between gap-2 md:col-span-2">
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
               {loading ? "Refreshing..." : "Refresh"}
             </Button>
+            <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
+                  <Plus className="h-4 w-4" />
+                  Walk-In
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Create Walk-In Appointment</DialogTitle>
+                  <DialogDescription>Add a new appointment for a walk-in patient.</DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Patient *</label>
+                    <ComboBox
+                      options={patients.map((p) => ({ value: p.id, label: p.name }))}
+                      value={createForm.patientId}
+                      onValueChange={(value) => setCreateForm({ ...createForm, patientId: value })}
+                      placeholder="Select patient"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Service *</label>
+                    <select
+                      value={createForm.serviceId}
+                      onChange={(e) => setCreateForm({ ...createForm, serviceId: e.target.value })}
+                      className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    >
+                      <option value="">Select service</option>
+                      {services.map((service) => (
+                        <option key={service.id} value={service.id}>
+                          {service.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Dentist *</label>
+                    <select
+                      value={createForm.dentistId}
+                      onChange={(e) => setCreateForm({ ...createForm, dentistId: e.target.value })}
+                      className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    >
+                      <option value="">Select dentist</option>
+                      {dentists.map((dentist) => (
+                        <option key={dentist.id} value={dentist.id}>
+                          {dentist.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-sm font-medium text-slate-700">Date *</label>
+                      <input
+                        type="date"
+                        value={createForm.date}
+                        onChange={(e) => setCreateForm({ ...createForm, date: e.target.value })}
+                        className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-sm font-medium text-slate-700">Time *</label>
+                      <input
+                        type="time"
+                        value={createForm.time}
+                        onChange={(e) => setCreateForm({ ...createForm, time: e.target.value })}
+                        className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Notes</label>
+                    <textarea
+                      value={createForm.notes}
+                      onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
+                      placeholder="Optional notes"
+                      className="mt-1 min-h-20 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => setIsCreateOpen(false)}
+                    disabled={isCreating}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={handleCreateWalkIn}
+                    disabled={isCreating}
+                    className="bg-emerald-600 hover:bg-emerald-700"
+                  >
+                    {isCreating ? "Creating..." : "Create"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
 

@@ -39,11 +39,11 @@ const navByRole: Record<Role, NavItem[]> = {
       icon: Calendar,
     },
     { href: "/dashboard/patient/billing", label: "Billing", icon: CreditCard },
-    {
-      href: "/dashboard/patient/treatments",
-      label: "Treatments",
-      icon: Stethoscope,
-    },
+    // {
+    //   href: "/dashboard/patient/treatments",
+    //   label: "Treatments",
+    //   icon: Stethoscope,
+    // },
   ],
   dentist: [
     { href: "/dashboard/dentist", label: "Dashboard", icon: LayoutDashboard },
