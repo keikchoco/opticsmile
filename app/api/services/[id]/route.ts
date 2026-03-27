@@ -15,6 +15,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   const branchId = String(body?.branchId ?? "").trim();
   const name = String(body?.name ?? "").trim();
   const price = Number(body?.price ?? 0);
+  const durationMinutes = Number(body?.durationMinutes ?? 30);
 
   if (!serviceId) {
     return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
@@ -32,8 +33,12 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     return NextResponse.json({ error: "Service price must be greater than 0." }, { status: 400 });
   }
 
+  if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes % 30 !== 0) {
+    return NextResponse.json({ error: "Procedure length must be in 30-minute intervals." }, { status: 400 });
+  }
+
   try {
-    const updated = await updateServiceForBranch(serviceId, { branchId, name, price });
+    const updated = await updateServiceForBranch(serviceId, { branchId, name, price, durationMinutes });
     if (!updated) {
       return NextResponse.json({ error: "Service not found." }, { status: 404 });
     }

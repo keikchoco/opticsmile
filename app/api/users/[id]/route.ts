@@ -1,0 +1,169 @@
+import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
+import { ObjectId } from "mongodb";
+import { getSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import type { Role } from "@/lib/types";
+
+const allowedRoles: Role[] = ["patient", "dentist", "staff", "admin"];
+
+function asObjectId(id: string | null | undefined) {
+  if (!id) {
+    return null;
+  }
+  if (!ObjectId.isValid(id)) {
+    return null;
+  }
+  return new ObjectId(id);
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || session.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const userId = String(id).trim();
+  const userObjectId = asObjectId(userId);
+  if (!userObjectId) {
+    return NextResponse.json({ error: "Invalid user ID." }, { status: 400 });
+  }
+
+  const body = await req.json().catch(() => null);
+  const name = String(body?.name ?? "").trim();
+  const email = String(body?.email ?? "").trim();
+  const role = String(body?.role ?? "patient") as Role;
+  const phone = String(body?.phone ?? "").trim();
+  const branchIdRaw = body?.branchId ? String(body.branchId).trim() : null;
+  const password = body?.password ? String(body.password).trim() : "";
+
+  if (!name || !email) {
+    return NextResponse.json({ error: "Name and email are required." }, { status: 400 });
+  }
+
+  if (!allowedRoles.includes(role)) {
+    return NextResponse.json({ error: "Invalid role." }, { status: 400 });
+  }
+
+  if (password && password.length < 8) {
+    return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
+  }
+
+  const branchObjectId = asObjectId(branchIdRaw);
+  if (branchIdRaw && !branchObjectId) {
+    return NextResponse.json({ error: "Invalid branch ID." }, { status: 400 });
+  }
+
+  const db = await getDb();
+
+  const existingUser = await db.collection("users").findOne({ _id: userObjectId }, { projection: { role: 1 } });
+  if (!existingUser) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  const existingRole = String(existingUser.role ?? "") as Role;
+  if (existingRole === "admin" && role !== "admin") {
+    const adminCount = await db.collection("users").countDocuments({ role: "admin" });
+    if (adminCount <= 1) {
+      return NextResponse.json(
+        { error: "At least one admin account must always exist." },
+        { status: 409 },
+      );
+    }
+  }
+
+  const duplicate = await db.collection("users").findOne({
+    _id: { $ne: userObjectId },
+    email: { $regex: `^${escapeRegExp(email)}$`, $options: "i" },
+  });
+  if (duplicate) {
+    return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+  }
+
+  const updatePayload: {
+    name: string;
+    email: string;
+    role: Role;
+    phone: string;
+    branch_id: ObjectId | null;
+    password?: string;
+  } = {
+    name,
+    email,
+    role,
+    phone,
+    branch_id: branchObjectId,
+  };
+
+  if (password) {
+    updatePayload.password = await bcrypt.hash(password, 10);
+  }
+
+  const result = await db.collection("users").updateOne({ _id: userObjectId }, { $set: updatePayload });
+  if (result.matchedCount === 0) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  return NextResponse.json({ ok: true });
+}
+
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || session.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const userId = String(id).trim();
+  const userObjectId = asObjectId(userId);
+  if (!userObjectId) {
+    return NextResponse.json({ error: "Invalid user ID." }, { status: 400 });
+  }
+
+  if (session.id === userId) {
+    return NextResponse.json({ error: "You cannot delete your own account." }, { status: 400 });
+  }
+
+  const db = await getDb();
+
+  const existingUser = await db.collection("users").findOne({ _id: userObjectId }, { projection: { role: 1 } });
+  if (!existingUser) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  if (String(existingUser.role ?? "") === "admin") {
+    const adminCount = await db.collection("users").countDocuments({ role: "admin" });
+    if (adminCount <= 1) {
+      return NextResponse.json(
+        { error: "At least one admin account must always exist." },
+        { status: 409 },
+      );
+    }
+  }
+
+  const linkedAppointments = await db.collection("appointments").countDocuments(
+    {
+      $or: [{ patient_id: userObjectId }, { dentist_id: userObjectId }],
+    },
+    { limit: 1 },
+  );
+
+  if (linkedAppointments > 0) {
+    return NextResponse.json(
+      { error: "Cannot delete user while linked appointments exist." },
+      { status: 409 },
+    );
+  }
+
+  const result = await db.collection("users").deleteOne({ _id: userObjectId });
+  if (result.deletedCount === 0) {
+    return NextResponse.json({ error: "User not found." }, { status: 404 });
+  }
+
+  return NextResponse.json({ ok: true });
+}

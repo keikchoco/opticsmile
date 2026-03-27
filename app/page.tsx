@@ -154,7 +154,7 @@ export default function HomePage() {
         <h1 className="text-4xl font-bold text-[#1976D2] mb-16 text-center">
           Why Choose{" "}
           <br className="md:hidden"/>
-          <span className="relative">
+          <span className="relative font-bold text-[#1976D2]">
             Optic<span className="text-[#00A3AF]">Smile</span>
             <Image
               src={"/Smile.svg"}

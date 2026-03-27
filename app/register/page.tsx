@@ -114,12 +114,12 @@ export default function RegisterPage() {
 
         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 md:px-8 py-8 lg:py-0 z-10 relative">
           <div className="w-full max-w-xs sm:max-w-sm md:max-w-xl lg:max-w-xl bg-white rounded-2xl md:rounded-3xl lg:rounded-[40px] shadow-[0px_4px_35px_0px_rgba(0,0,0,0.08)] p-5 sm:p-6 md:p-8 my-8">
-            <div className="mb-6 md:mb-8">
+            <div className="mb-6">
               <div className="flex items-center gap-2">
                 <p className="text-black text-xs md:text-sm font-normal">
                   Welcome to
                 </p>
-                <span className="relative">
+                <span className="relative text-[#1976D2]">
                   Optic<span className="text-[#00A3AF]">Smile</span>
                   <Image
                     src={"/Smile.svg"}
@@ -132,7 +132,7 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <h1 className="text-[#1976D2] text-3xl md:text-4xl lg:text-5xl font-bold mb-6 md:mb-8">
+            <h1 className="text-[#1976D2] text-2xl md:text-3xl lg:text-4xl font-bold mb-6 md:mb-8">
               Registration
             </h1>
 

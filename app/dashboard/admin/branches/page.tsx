@@ -11,9 +11,17 @@ export default async function AdminBranchesPage() {
   const branches = await branchesAll();
 
   return (
-    <div>
-      <h1 className="text-2xl font-semibold mb-4">Branches</h1>
-      <AdminBranchesManager initialBranches={branches} />
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-semibold text-[#152a49] sm:text-4xl">Branches</h1>
+        <p className="mt-2 text-sm text-[#6f84a0] sm:text-base">
+          Manage branch locations, contact details, and clinic assignment points.
+        </p>
+      </header>
+
+      <div className="rounded-2xl border border-[#e7eef8] bg-white p-4 shadow-sm sm:p-5">
+        <AdminBranchesManager initialBranches={branches} />
+      </div>
     </div>
   );
 }

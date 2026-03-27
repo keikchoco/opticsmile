@@ -236,7 +236,7 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
     <div className="space-y-4">
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
         <DialogTrigger asChild>
-          <Button>Add Branch</Button>
+          <Button className="w-full sm:w-auto">Add Branch</Button>
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
@@ -286,7 +286,36 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
         </DialogContent>
       </Dialog>
 
-      <div className="rounded-xl bg-white shadow">
+      <div className="space-y-3 md:hidden">
+        {branches.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-500 shadow-sm">
+            No branches yet.
+          </div>
+        ) : null}
+
+        {branches.map((branch) => {
+          const isBusy = busyBranchId === branch.id;
+
+          return (
+            <article key={branch.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <p className="text-lg font-semibold text-slate-900">{branch.name}</p>
+              <p className="mt-2 text-sm text-slate-600">{branch.address || "-"}</p>
+              <p className="mt-1 text-sm text-slate-600">{branch.phone || "-"}</p>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => openEdit(branch)} disabled={isBusy}>
+                  Edit
+                </Button>
+                <Button type="button" variant="destructive" size="sm" onClick={() => openDelete(branch)} disabled={isBusy}>
+                  Delete
+                </Button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      <div className="hidden rounded-xl bg-white shadow md:block">
         <Table>
           <TableHeader>
             <TableRow>

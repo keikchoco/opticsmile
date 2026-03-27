@@ -210,25 +210,32 @@ export async function servicesForBranch(branchId: string) {
 
   const rows = await db
     .collection("services")
-    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1 } })
+    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1, duration_minutes: 1 } })
     .sort({ name: 1 })
     .toArray();
 
   return rows.map((row) => {
-    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number });
+    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number });
     return {
       ...mapped,
       name: String((row as { name?: string }).name ?? ""),
       price: toNumber((row as { price?: number }).price),
+      durationMinutes: toNumber((row as { duration_minutes?: number }).duration_minutes ?? 30),
     };
   });
 }
 
-export async function createServiceForBranch(input: { branchId: string; name: string; price: number }) {
+export async function createServiceForBranch(input: {
+  branchId: string;
+  name: string;
+  price: number;
+  durationMinutes: number;
+}) {
   const db = await getDb();
   const branchObjectId = asObjectId(input.branchId);
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
+  const normalizedDurationMinutes = Number(input.durationMinutes);
 
   if (!branchObjectId) {
     throw new Error("Invalid branch ID.");
@@ -240,6 +247,10 @@ export async function createServiceForBranch(input: { branchId: string; name: st
 
   if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
     throw new Error("Service price must be greater than 0.");
+  }
+
+  if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
+    throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
   const branchExists = await db.collection("branches").countDocuments({ _id: branchObjectId }, { limit: 1 });
@@ -260,19 +271,21 @@ export async function createServiceForBranch(input: { branchId: string; name: st
     branch_id: branchObjectId,
     name: trimmedName,
     price: normalizedPrice,
+    duration_minutes: normalizedDurationMinutes,
   });
   return result.insertedId.toHexString();
 }
 
 export async function updateServiceForBranch(
   serviceId: string,
-  input: { branchId: string; name: string; price: number },
+  input: { branchId: string; name: string; price: number; durationMinutes: number },
 ) {
   const db = await getDb();
   const serviceObjectId = asObjectId(serviceId);
   const branchObjectId = asObjectId(input.branchId);
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
+  const normalizedDurationMinutes = Number(input.durationMinutes);
 
   if (!serviceObjectId) {
     throw new Error("Invalid service ID.");
@@ -288,6 +301,10 @@ export async function updateServiceForBranch(
 
   if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
     throw new Error("Service price must be greater than 0.");
+  }
+
+  if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
+    throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
   const duplicate = await db.collection("services").findOne({
@@ -309,6 +326,7 @@ export async function updateServiceForBranch(
       $set: {
         name: trimmedName,
         price: normalizedPrice,
+        duration_minutes: normalizedDurationMinutes,
       },
     },
   );
