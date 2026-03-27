@@ -28,6 +28,7 @@ type ServiceRow = {
   name: string;
   price: number;
   durationMinutes: number;
+  downpaymentPercentage?: number;
 };
 
 type Props = {
@@ -63,10 +64,12 @@ export default function AdminServicesManager({ branches }: Props) {
   const [newServiceName, setNewServiceName] = useState("");
   const [newServicePrice, setNewServicePrice] = useState("");
   const [newServiceDuration, setNewServiceDuration] = useState("30");
+  const [newServiceDownpayment, setNewServiceDownpayment] = useState("50");
 
   const [editingServiceName, setEditingServiceName] = useState("");
   const [editingServicePrice, setEditingServicePrice] = useState("");
   const [editingServiceDuration, setEditingServiceDuration] = useState("30");
+  const [editingServiceDownpayment, setEditingServiceDownpayment] = useState("50");
 
   const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -94,6 +97,7 @@ export default function AdminServicesManager({ branches }: Props) {
             name: String(service.name ?? ""),
             price: Number(service.price ?? 0),
             durationMinutes: Number(service.durationMinutes ?? 30),
+            downpaymentPercentage: Number(service.downpaymentPercentage ?? 50),
           }))
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
@@ -133,6 +137,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceName(service.name);
     setEditingServicePrice(String(service.price));
     setEditingServiceDuration(String(service.durationMinutes || 30));
+    setEditingServiceDownpayment(String(service.downpaymentPercentage ?? 50));
     setIsEditOpen(true);
   };
 
@@ -142,6 +147,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceName("");
     setEditingServicePrice("");
     setEditingServiceDuration("30");
+    setEditingServiceDownpayment("50");
   };
 
   const openDelete = (service: ServiceRow) => {
@@ -158,6 +164,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setNewServiceName("");
     setNewServicePrice("");
     setNewServiceDuration("30");
+    setNewServiceDownpayment("50");
   };
 
   const addService = async () => {
@@ -165,6 +172,7 @@ export default function AdminServicesManager({ branches }: Props) {
     const trimmedName = newServiceName.trim();
     const parsedPrice = Number(newServicePrice);
     const parsedDurationMinutes = Number(newServiceDuration);
+    const parsedDownpaymentPercentage = Number(newServiceDownpayment);
 
     if (!branchId) {
       toast.error("Select a branch first.");
@@ -186,6 +194,11 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
+    if (!Number.isFinite(parsedDownpaymentPercentage) || parsedDownpaymentPercentage < 0 || parsedDownpaymentPercentage > 100) {
+      toast.error("Downpayment percentage must be between 0 and 100.");
+      return;
+    }
+
     setIsAdding(true);
     try {
       const response = await fetch("/api/services", {
@@ -196,6 +209,7 @@ export default function AdminServicesManager({ branches }: Props) {
           name: trimmedName,
           price: parsedPrice,
           durationMinutes: parsedDurationMinutes,
+          downpaymentPercentage: parsedDownpaymentPercentage,
         }),
       });
       const body = await parseJson<{ ok?: boolean; id?: string; error?: string }>(response);
@@ -210,6 +224,7 @@ export default function AdminServicesManager({ branches }: Props) {
           name: trimmedName,
           price: parsedPrice,
           durationMinutes: parsedDurationMinutes,
+          downpaymentPercentage: parsedDownpaymentPercentage,
         }].sort((a, b) =>
           a.name.localeCompare(b.name),
         ),
@@ -231,6 +246,7 @@ export default function AdminServicesManager({ branches }: Props) {
     const trimmedName = editingServiceName.trim();
     const parsedPrice = Number(editingServicePrice);
     const parsedDurationMinutes = Number(editingServiceDuration);
+    const parsedDownpaymentPercentage = Number(editingServiceDownpayment);
 
     if (!branchId) {
       toast.error("Select a branch first.");
@@ -257,6 +273,11 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
+    if (!Number.isFinite(parsedDownpaymentPercentage) || parsedDownpaymentPercentage < 0 || parsedDownpaymentPercentage > 100) {
+      toast.error("Downpayment percentage must be between 0 and 100.");
+      return;
+    }
+
     setBusyServiceId(serviceId);
     try {
       const response = await fetch(`/api/services/${serviceId}`, {
@@ -267,6 +288,7 @@ export default function AdminServicesManager({ branches }: Props) {
           name: trimmedName,
           price: parsedPrice,
           durationMinutes: parsedDurationMinutes,
+          downpaymentPercentage: parsedDownpaymentPercentage,
         }),
       });
       const body = await parseJson<{ ok?: boolean; error?: string }>(response);
@@ -279,7 +301,7 @@ export default function AdminServicesManager({ branches }: Props) {
         current
           .map((service) =>
             service.id === serviceId
-              ? { ...service, name: trimmedName, price: parsedPrice, durationMinutes: parsedDurationMinutes }
+              ? { ...service, name: trimmedName, price: parsedPrice, durationMinutes: parsedDurationMinutes, downpaymentPercentage: parsedDownpaymentPercentage }
               : service,
           )
           .sort((a, b) => a.name.localeCompare(b.name)),
@@ -448,6 +470,20 @@ export default function AdminServicesManager({ branches }: Props) {
                 ))}
               </select>
             </div>
+            <div className="grid gap-2">
+              <Label htmlFor="add-service-downpayment">Downpayment Required (%)</Label>
+              <Input
+                id="add-service-downpayment"
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                value={newServiceDownpayment}
+                onChange={(event) => setNewServiceDownpayment(event.target.value)}
+                placeholder="50"
+                disabled={isAdding}
+              />
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setIsAddOpen(false)} disabled={isAdding}>
@@ -591,6 +627,19 @@ export default function AdminServicesManager({ branches }: Props) {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="edit-service-downpayment">Downpayment Required (%)</Label>
+              <Input
+                id="edit-service-downpayment"
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                value={editingServiceDownpayment}
+                onChange={(event) => setEditingServiceDownpayment(event.target.value)}
+                disabled={busyServiceId === selectedService?.id}
+              />
             </div>
           </div>
           <DialogFooter>

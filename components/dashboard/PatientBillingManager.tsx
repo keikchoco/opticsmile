@@ -1,0 +1,312 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+type PaymentRow = {
+  id: string;
+  appointment_id: string | null;
+  appointment_date: string;
+  amount: number;
+  status: string;
+};
+
+type PayableAppointment = {
+  id: string;
+  appointment_date: string;
+  status: string;
+  service_name: string;
+  service_price: number;
+  downpaymentPercentage: number;
+  paid_amount: number;
+  outstanding_amount: number;
+  required_downpayment: number;
+  amount_still_due: number;
+};
+
+type Props = {
+  balance: number;
+  payments: PaymentRow[];
+  payableAppointments: PayableAppointment[];
+  initialAppointmentId?: string | null;
+  paymentResult: "success" | "failure" | "cancelled" | null;
+};
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatAppointmentDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function PatientBillingManager({
+  balance,
+  payments,
+  payableAppointments,
+  initialAppointmentId,
+  paymentResult,
+}: Props) {
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState(() => {
+    if (initialAppointmentId && payableAppointments.some((entry) => entry.id === initialAppointmentId)) {
+      return initialAppointmentId;
+    }
+    return payableAppointments[0]?.id ?? "";
+  });
+  const [paymentOption, setPaymentOption] = useState<"downpayment" | "full">("downpayment");
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const selectedAppointment = useMemo(
+    () => payableAppointments.find((entry) => entry.id === selectedAppointmentId) ?? null,
+    [payableAppointments, selectedAppointmentId],
+  );
+
+  async function onPayNow() {
+    if (!selectedAppointmentId) {
+      setMessage("Please select an appointment to pay.");
+      return;
+    }
+
+    setSubmitting(true);
+    setMessage("");
+
+    try {
+      const response = await fetch("/api/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          appointmentId: selectedAppointmentId,
+          paymentOption,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | { redirectUrl?: string; error?: string }
+        | null;
+
+      if (!response.ok) {
+        setMessage(payload?.error ?? "Unable to initialize payment.");
+        return;
+      }
+
+      if (!payload?.redirectUrl) {
+        setMessage("Payment initialized but no checkout URL was returned.");
+        return;
+      }
+
+      window.location.href = payload.redirectUrl;
+    } catch {
+      setMessage("Unable to start payment checkout.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#5077a1]">Billing</p>
+        <h1 className="mt-2 text-2xl font-semibold text-[#123e70]">My Billing</h1>
+        <p className="mt-1 text-sm text-[#607794]">Current balance: {formatCurrency(balance)}</p>
+      </section>
+
+      {paymentResult ? (
+        <section className="rounded-xl border border-[#dbe8f8] bg-white p-4 shadow-sm">
+          <p className="text-sm font-medium text-slate-800">
+            {paymentResult === "success"
+              ? "Payment succeeded. Your balance will refresh shortly."
+              : paymentResult === "failure"
+                ? "Payment failed. You can try again anytime."
+                : "Payment was cancelled."}
+          </p>
+        </section>
+      ) : null}
+
+      <section className="rounded-xl border border-[#e7eef8] bg-white shadow-sm overflow-hidden">
+        <div className="border-b border-[#e7eef8] p-5">
+          <p className="text-sm font-semibold text-[#123e70]">Unpaid Appointments</p>
+        </div>
+        {payableAppointments.length === 0 ? (
+          <div className="p-5 text-sm text-slate-500">No unpaid appointments available.</div>
+        ) : (
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-slate-50">
+                  <TableHead>Date</TableHead>
+                  <TableHead>Service</TableHead>
+                  <TableHead className="text-right">Service Price</TableHead>
+                  <TableHead className="text-right">Downpayment %</TableHead>
+                  <TableHead className="text-right">Required</TableHead>
+                  <TableHead className="text-right">Paid</TableHead>
+                  <TableHead className="text-right">Still Due</TableHead>
+                  <TableHead className="text-center">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {payableAppointments.map((item) => {
+                  const isSelected = selectedAppointmentId === item.id;
+                  return (
+                    <TableRow
+                      key={item.id}
+                      className={isSelected ? "bg-blue-50" : ""}
+                    >
+                      <TableCell className="font-medium text-slate-900">
+                        {formatAppointmentDate(item.appointment_date)}
+                      </TableCell>
+                      <TableCell className="text-slate-700">{item.service_name}</TableCell>
+                      <TableCell className="text-right text-slate-700">
+                        {formatCurrency(item.service_price)}
+                      </TableCell>
+                      <TableCell className="text-right text-slate-700">
+                        {item.downpaymentPercentage}%
+                      </TableCell>
+                      <TableCell className="text-right font-medium text-slate-900">
+                        {formatCurrency(item.required_downpayment)}
+                      </TableCell>
+                      <TableCell className="text-right text-slate-700">
+                        {formatCurrency(item.paid_amount)}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-[#123e70]">
+                        {formatCurrency(item.amount_still_due)}
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAppointmentId(item.id)}
+                          className={`rounded px-3 py-1.5 text-xs font-medium transition ${
+                            isSelected
+                              ? "bg-[#1a73e8] text-white"
+                              : "border border-[#1a73e8] text-[#1a73e8] hover:bg-blue-50"
+                          }`}
+                        >
+                          {isSelected ? "Selected" : "Select"}
+                        </button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+
+            {selectedAppointment ? (
+              <div className="border-t border-[#e7eef8] p-5 space-y-3">
+                <div className="rounded-lg border border-[#e4edf8] bg-[#f8fbff] p-3 text-sm text-[#4d6686]">
+                  <p>Service: <span className="font-medium text-[#123e70]">{selectedAppointment.service_name}</span></p>
+                  <p>Downpayment Required: <span className="font-medium text-[#123e70]">{selectedAppointment.downpaymentPercentage}% ({formatCurrency(selectedAppointment.required_downpayment)})</span></p>
+                  <p>Paid: {formatCurrency(selectedAppointment.paid_amount)}</p>
+                  <p>Still Due: <span className="font-medium text-[#123e70]">{formatCurrency(selectedAppointment.amount_still_due)}</span></p>
+                </div>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-medium uppercase tracking-[0.12em] text-[#5a7ba2]">Payment Option</legend>
+                  <div className="flex gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="payment-option"
+                        value="downpayment"
+                        checked={paymentOption === "downpayment"}
+                        onChange={() => setPaymentOption("downpayment")}
+                        className="h-4 w-4 rounded border-slate-300"
+                      />
+                      <span className="text-sm text-slate-700">
+                        Downpayment ({selectedAppointment.downpaymentPercentage}%)
+                        <span className="block text-xs font-semibold text-[#123e70]">{formatCurrency(selectedAppointment.required_downpayment)}</span>
+                      </span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="payment-option"
+                        value="full"
+                        checked={paymentOption === "full"}
+                        onChange={() => setPaymentOption("full")}
+                        className="h-4 w-4 rounded border-slate-300"
+                      />
+                      <span className="text-sm text-slate-700">
+                        Full Amount
+                        <span className="block text-xs font-semibold text-[#123e70]">{formatCurrency(selectedAppointment.service_price)}</span>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+
+                <button
+                  type="button"
+                  onClick={onPayNow}
+                  disabled={submitting || !selectedAppointmentId}
+                  className="rounded-lg bg-[#1a73e8] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1666cd] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submitting ? "Processing..." : "Pay with Maya"}
+                </button>
+
+                {message ? <p className="text-sm text-rose-600">{message}</p> : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-[#e7eef8] bg-white shadow-sm overflow-hidden">
+        <div className="border-b border-[#e7eef8] p-5">
+          <p className="text-sm font-semibold text-[#123e70]">Payment History</p>
+        </div>
+        {payments.length === 0 ? (
+          <div className="p-5 text-sm text-slate-500">No billing records yet.</div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-slate-50">
+                <TableHead>Appointment ID</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {payments.map((payment) => (
+                <TableRow key={payment.id}>
+                  <TableCell className="font-medium text-slate-900">
+                    #{payment.appointment_id || "—"}
+                  </TableCell>
+                  <TableCell className="text-right font-medium text-slate-900">
+                    {formatCurrency(Number(payment.amount))}
+                  </TableCell>
+                  <TableCell>
+                    <span className={`inline-block rounded-full px-2 py-1 text-xs font-medium ${
+                      payment.status?.toLowerCase() === "paid" || payment.status?.toLowerCase() === "success"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : payment.status?.toLowerCase() === "pending"
+                          ? "bg-yellow-100 text-yellow-700"
+                          : "bg-slate-100 text-slate-700"
+                    }`}>
+                      {payment.status}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default PatientBillingManager;

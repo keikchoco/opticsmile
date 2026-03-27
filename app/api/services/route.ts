@@ -39,6 +39,7 @@ export async function POST(req: Request) {
   const name = String(body?.name ?? "");
   const price = Number(body?.price ?? 0);
   const durationMinutes = Number(body?.durationMinutes ?? 30);
+  const downpaymentPercentage = Number(body?.downpaymentPercentage ?? 50);
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
@@ -65,8 +66,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Procedure length must be in 30-minute intervals." }, { status: 400 });
   }
 
+  if (!Number.isFinite(downpaymentPercentage) || downpaymentPercentage < 0 || downpaymentPercentage > 100) {
+    return NextResponse.json({ error: "Downpayment percentage must be between 0 and 100." }, { status: 400 });
+  }
+
   try {
-    const id = await createServiceForBranch({ branchId, name, price, durationMinutes });
+    const id = await createServiceForBranch({ branchId, name, price, durationMinutes, downpaymentPercentage });
     return NextResponse.json({ ok: true, id });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create service.";

@@ -1,0 +1,245 @@
+import { ObjectId } from "mongodb";
+import { getDb } from "@/lib/db";
+import { getMayaCheckoutDetails, normalizeMayaStatus } from "@/lib/maya";
+
+type PaymentIntentRecord = {
+  _id: ObjectId;
+  provider?: string;
+  checkout_id?: string;
+  request_reference_number?: string;
+  patient_id?: ObjectId;
+  appointment_id?: ObjectId;
+  amount?: number;
+  status?: string;
+  payment_record_id?: ObjectId;
+};
+
+type ReconcileResult =
+  | { ok: false; reason: "invalid_patient" | "intent_not_found" | "invalid_appointment_reference" }
+  | { ok: true; finalized: false; status: "pending" | "failed" }
+  | { ok: true; finalized: true; paymentId: string };
+
+async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileResult> {
+  const db = await getDb();
+
+  if (!intent.checkout_id) {
+    return { ok: false, reason: "intent_not_found" };
+  }
+
+  const maya = await getMayaCheckoutDetails(intent.checkout_id);
+  const normalizedStatus = normalizeMayaStatus(maya.status);
+  const now = new Date().toISOString();
+
+  await db.collection("payment_intents").updateOne(
+    { _id: intent._id },
+    {
+      $set: {
+        status: normalizedStatus,
+        updated_at: now,
+        lookup_payload: maya.raw,
+      },
+    },
+  );
+
+  if (normalizedStatus !== "paid") {
+    return { ok: true, finalized: false, status: normalizedStatus as "pending" | "failed" };
+  }
+
+  if (!(intent.appointment_id instanceof ObjectId)) {
+    return { ok: false, reason: "invalid_appointment_reference" };
+  }
+
+  const existingPayment = await db.collection("payments").findOne(
+    { provider: "maya", provider_reference: intent.checkout_id },
+    { projection: { _id: 1 } },
+  );
+
+  if (existingPayment?._id instanceof ObjectId) {
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          payment_record_id: existingPayment._id,
+          updated_at: now,
+        },
+      },
+    );
+
+    return { ok: true, finalized: true, paymentId: existingPayment._id.toHexString() };
+  }
+
+  const amount = Number(intent.amount ?? 0);
+  const created = await db.collection("payments").insertOne({
+    appointment_id: intent.appointment_id,
+    amount: Number(amount.toFixed(2)),
+    status: "paid",
+    provider: "maya",
+    provider_reference: intent.checkout_id,
+    request_reference_number: maya.requestReferenceNumber ?? intent.request_reference_number,
+    created_at: now,
+    paid_at: now,
+  });
+
+  await db.collection("payment_intents").updateOne(
+    { _id: intent._id },
+    {
+      $set: {
+        payment_record_id: created.insertedId,
+        updated_at: now,
+      },
+    },
+  );
+
+  return { ok: true, finalized: true, paymentId: created.insertedId.toHexString() };
+}
+
+export async function reconcileMayaPaymentForPatient(patientId: string, requestReferenceNumber?: string | null) {
+  if (!ObjectId.isValid(patientId)) {
+    return { ok: false, reason: "invalid_patient" as const };
+  }
+
+  const db = await getDb();
+  const patientObjectId = new ObjectId(patientId);
+
+  const intentQuery: {
+    provider: string;
+    patient_id: ObjectId;
+    request_reference_number?: string;
+    status?: { $in: string[] };
+  } = {
+    provider: "maya",
+    patient_id: patientObjectId,
+  };
+
+  const trimmedRrn = requestReferenceNumber?.trim();
+  if (trimmedRrn) {
+    intentQuery.request_reference_number = trimmedRrn;
+  } else {
+    intentQuery.status = { $in: ["pending"] };
+  }
+
+  const intent = await db.collection("payment_intents").findOne(intentQuery, {
+    sort: { updated_at: -1 },
+  }) as PaymentIntentRecord | null;
+
+  if (!intent) {
+    return { ok: false, reason: "intent_not_found" as const };
+  }
+
+  return finalizeIntent(intent);
+}
+
+export async function reconcilePendingMayaPaymentsForPatient(patientId: string, limit = 5) {
+  if (!ObjectId.isValid(patientId)) {
+    return { ok: false, reason: "invalid_patient" as const, finalizedCount: 0 };
+  }
+
+  const db = await getDb();
+  const patientObjectId = new ObjectId(patientId);
+
+  const pendingIntents = await db.collection("payment_intents").find(
+    {
+      provider: "maya",
+      patient_id: patientObjectId,
+      status: { $in: ["pending"] },
+    },
+    {
+      sort: { updated_at: -1 },
+      limit,
+    },
+  ).toArray() as PaymentIntentRecord[];
+
+  let finalizedCount = 0;
+  for (const intent of pendingIntents) {
+    try {
+      const result = await finalizeIntent(intent);
+      if (result.ok && result.finalized) {
+        finalizedCount += 1;
+      }
+    } catch {
+      // Skip intent when provider lookup fails; keep processing others.
+    }
+  }
+
+  return { ok: true, finalizedCount };
+}
+
+export async function finalizeMayaIntentByReference(
+  patientId: string,
+  requestReferenceNumber: string,
+) {
+  if (!ObjectId.isValid(patientId)) {
+    return { ok: false, reason: "invalid_patient" as const };
+  }
+
+  const trimmedRrn = requestReferenceNumber.trim();
+  if (!trimmedRrn) {
+    return { ok: false, reason: "intent_not_found" as const };
+  }
+
+  const db = await getDb();
+  const patientObjectId = new ObjectId(patientId);
+
+  const intent = await db.collection("payment_intents").findOne(
+    {
+      provider: "maya",
+      patient_id: patientObjectId,
+      request_reference_number: trimmedRrn,
+    },
+    { sort: { updated_at: -1 } },
+  ) as PaymentIntentRecord | null;
+
+  if (!intent) {
+    return { ok: false, reason: "intent_not_found" as const };
+  }
+
+  if (!(intent.appointment_id instanceof ObjectId) || !intent.checkout_id) {
+    return { ok: false, reason: "invalid_appointment_reference" as const };
+  }
+
+  const now = new Date().toISOString();
+  const existingPayment = await db.collection("payments").findOne(
+    { provider: "maya", provider_reference: intent.checkout_id },
+    { projection: { _id: 1 } },
+  );
+
+  if (existingPayment?._id instanceof ObjectId) {
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          status: "paid",
+          payment_record_id: existingPayment._id,
+          updated_at: now,
+        },
+      },
+    );
+
+    return { ok: true, finalized: true, paymentId: existingPayment._id.toHexString() };
+  }
+
+  const amount = Number(intent.amount ?? 0);
+  const created = await db.collection("payments").insertOne({
+    appointment_id: intent.appointment_id,
+    amount: Number(amount.toFixed(2)),
+    status: "paid",
+    provider: "maya",
+    provider_reference: intent.checkout_id,
+    request_reference_number: intent.request_reference_number,
+    created_at: now,
+    paid_at: now,
+  });
+
+  await db.collection("payment_intents").updateOne(
+    { _id: intent._id },
+    {
+      $set: {
+        status: "paid",
+        payment_record_id: created.insertedId,
+        updated_at: now,
+      },
+    },
+  );
+
+  return { ok: true, finalized: true, paymentId: created.insertedId.toHexString() };
+}

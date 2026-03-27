@@ -12,8 +12,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { ComboBox, type ComboBoxOption } from "@/components/ui/combobox";
-import { Plus } from "lucide-react";
+import { ComboBox } from "@/components/ui/combobox";
+import { Pencil, Plus } from "lucide-react";
 
 type Appointment = {
   id: string;
@@ -22,6 +22,10 @@ type Appointment = {
   dentist_id: string | null;
   appointment_date: string;
   status: string;
+  payment_status?: "unpaid" | "partial" | "paid";
+  payment_status_overridden?: boolean;
+  paid_amount?: number;
+  outstanding_amount?: number;
   branch?: string | null;
 };
 
@@ -38,17 +42,32 @@ function statusChipClass(status: string) {
   return "bg-amber-100 text-amber-700";
 }
 
+function paymentChipClass(status: string) {
+  if (status === "paid") return "bg-emerald-100 text-emerald-700";
+  if (status === "partial") return "bg-amber-100 text-amber-700";
+  return "bg-rose-100 text-rose-700";
+}
+
+function formatPhpAmount(amount: number) {
+  return `PHP ${amount.toFixed(2)}`;
+}
+
 export default function StaffAppointmentsPage() {
   const [rows, setRows] = useState<Appointment[]>([]);
   const [dentists, setDentists] = useState<Dentist[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | string>("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "unpaid" | "partial" | "paid">("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingStatus, setEditingStatus] = useState<"pending" | "confirmed" | "completed" | "cancelled">("pending");
+  const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
+  const [isEditSaving, setIsEditSaving] = useState(false);
   const [createForm, setCreateForm] = useState({
     patientId: "",
     dentistId: "",
@@ -169,22 +188,47 @@ export default function StaffAppointmentsPage() {
     }
   }
 
-  async function updateStatus(appointmentId: string, status: string) {
+  function openEditModal(row: Appointment) {
+    setEditingId(row.id);
+    setEditingStatus((row.status as "pending" | "confirmed" | "completed" | "cancelled") ?? "pending");
+    setEditingPaymentStatus(row.payment_status ?? "unpaid");
+  }
+
+  async function saveEditModal() {
+    if (!editingId) {
+      return;
+    }
+
+    setIsEditSaving(true);
     try {
-      const response = await fetch(`/api/appointments/${appointmentId}`, {
+      const statusResponse = await fetch(`/api/appointments/${editingId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status: editingStatus }),
       });
-      const body = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !body.ok) {
-        throw new Error(body.error ?? "Failed to update status.");
+      const statusBody = (await statusResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!statusResponse.ok || !statusBody.ok) {
+        throw new Error(statusBody.error ?? "Failed to update appointment status.");
       }
-      toast.success("Appointment status updated.");
+
+      const paymentResponse = await fetch(`/api/appointments/${editingId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentStatus: editingPaymentStatus }),
+      });
+      const paymentBody = (await paymentResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!paymentResponse.ok || !paymentBody.ok) {
+        throw new Error(paymentBody.error ?? "Failed to update payment status.");
+      }
+
+      toast.success("Appointment updated.");
+      setEditingId(null);
       await load();
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to update status.";
+      const message = error instanceof Error ? error.message : "Failed to update appointment.";
       toast.error(message);
+    } finally {
+      setIsEditSaving(false);
     }
   }
 
@@ -193,10 +237,19 @@ export default function StaffAppointmentsPage() {
     if (statusFilter !== "all" && row.status !== statusFilter) {
       return false;
     }
+    if (paymentStatusFilter !== "all" && (row.payment_status ?? "unpaid") !== paymentStatusFilter) {
+      return false;
+    }
     if (!normalizedQuery) {
       return true;
     }
-    return [row.patient, row.dentist ?? "", row.branch ?? "", row.status].join(" ").toLowerCase().includes(normalizedQuery);
+    return [
+      row.patient,
+      row.dentist ?? "",
+      row.branch ?? "",
+      row.status,
+      row.payment_status ?? "",
+    ].join(" ").toLowerCase().includes(normalizedQuery);
   });
 
   const pendingCount = rows.filter((row) => row.status === "pending").length;
@@ -225,7 +278,7 @@ export default function StaffAppointmentsPage() {
       </section>
 
       <section className="rounded-2xl border border-[#dbe8f8] bg-white p-4 shadow-sm sm:p-5">
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-5">
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -243,6 +296,16 @@ export default function StaffAppointmentsPage() {
                 {status}
               </option>
             ))}
+          </select>
+          <select
+            value={paymentStatusFilter}
+            onChange={(event) => setPaymentStatusFilter(event.target.value as "all" | "unpaid" | "partial" | "paid")}
+            className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+          >
+            <option value="all">All payment statuses</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="partial">Partial</option>
+            <option value="paid">Paid</option>
           </select>
           <div className="flex items-center justify-between gap-2 md:col-span-2">
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
@@ -375,6 +438,18 @@ export default function StaffAppointmentsPage() {
                 </span>
               </div>
               <div className="mt-3 grid gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${paymentChipClass(row.payment_status ?? "unpaid")}`}>
+                    {row.payment_status ?? "unpaid"}
+                  </span>
+                  {row.payment_status_overridden ? (
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                      Override
+                    </span>
+                  ) : null}
+                  <span className="text-xs text-slate-600">Paid: {formatPhpAmount(Number(row.paid_amount ?? 0))}</span>
+                  <span className="text-xs text-slate-600">To Pay: {formatPhpAmount(Number(row.outstanding_amount ?? 0))}</span>
+                </div>
                 <select
                   className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
                   value={row.dentist_id ?? ""}
@@ -387,17 +462,10 @@ export default function StaffAppointmentsPage() {
                     </option>
                   ))}
                 </select>
-                <select
-                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
-                  value={row.status}
-                  onChange={(event) => void updateStatus(row.id, event.target.value)}
-                >
-                  {statusOptions.map((status) => (
-                    <option key={status} value={status} className="capitalize">
-                      {status}
-                    </option>
-                  ))}
-                </select>
+                <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
+                  <Pencil className="mr-1 h-4 w-4" />
+                  Edit Statuses
+                </Button>
               </div>
             </article>
           ))}
@@ -411,13 +479,16 @@ export default function StaffAppointmentsPage() {
                 <th className="px-3 py-3">Dentist</th>
                 <th className="px-3 py-3">Date</th>
                 <th className="px-3 py-3">Status</th>
+                <th className="px-3 py-3">Payment</th>
+                <th className="px-3 py-3 text-right">Paid</th>
+                <th className="px-3 py-3 text-right">To Pay</th>
                 <th className="px-3 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-6 text-center text-slate-500" colSpan={5}>
+                  <td className="px-3 py-6 text-center text-slate-500" colSpan={8}>
                     No appointments found.
                   </td>
                 </tr>
@@ -446,9 +517,25 @@ export default function StaffAppointmentsPage() {
                     </span>
                   </td>
                   <td className="px-3 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${paymentChipClass(row.payment_status ?? "unpaid")}`}>
+                        {row.payment_status ?? "unpaid"}
+                      </span>
+                      {row.payment_status_overridden ? (
+                        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                          Override
+                        </span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-right text-slate-600">{formatPhpAmount(Number(row.paid_amount ?? 0))}</td>
+                  <td className="px-3 py-3 text-right font-medium text-slate-900">{formatPhpAmount(Number(row.outstanding_amount ?? 0))}</td>
+                  <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="outline" onClick={() => void updateStatus(row.id, "confirmed")}>Confirm</Button>
-                      <Button size="sm" variant="outline" onClick={() => void updateStatus(row.id, "cancelled")}>Cancel</Button>
+                      <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
+                        <Pencil className="mr-1 h-4 w-4" />
+                        Edit
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -456,6 +543,54 @@ export default function StaffAppointmentsPage() {
             </tbody>
           </table>
         </div>
+
+        <Dialog open={Boolean(editingId)} onOpenChange={(open) => !open && setEditingId(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Edit Appointment</DialogTitle>
+              <DialogDescription>Update appointment status and billing payment status override.</DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4">
+              <div>
+                <label className="text-sm font-medium text-slate-700">Appointment Status</label>
+                <select
+                  className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
+                  value={editingStatus}
+                  onChange={(event) => setEditingStatus(event.target.value as "pending" | "confirmed" | "completed" | "cancelled")}
+                >
+                  {statusOptions.map((status) => (
+                    <option key={status} value={status} className="capitalize">
+                      {status}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-slate-700">Payment Status Override</label>
+                <select
+                  className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
+                  value={editingPaymentStatus}
+                  onChange={(event) => setEditingPaymentStatus(event.target.value as "unpaid" | "partial" | "paid")}
+                >
+                  <option value="unpaid">unpaid</option>
+                  <option value="partial">partial</option>
+                  <option value="paid">paid</option>
+                </select>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setEditingId(null)} disabled={isEditSaving}>
+                Cancel
+              </Button>
+              <Button onClick={() => void saveEditModal()} disabled={isEditSaving}>
+                {isEditSaving ? "Saving..." : "Save"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
     </div>
   );

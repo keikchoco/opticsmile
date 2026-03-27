@@ -7,6 +7,7 @@ import {
   appointmentBelongsToDentist,
   assignDentistToAppointment,
   isValidStatus,
+  updateAppointmentPaymentStatus,
   updateAppointmentStatus,
 } from "@/lib/queries";
 
@@ -48,6 +49,27 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     }
 
     await updateAppointmentStatus(appointmentId, body.status);
+    return NextResponse.json({ ok: true });
+  }
+
+  if (typeof body?.paymentStatus === "string") {
+    if (session.role !== "staff" && session.role !== "admin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const normalizedPaymentStatus = body.paymentStatus.trim().toLowerCase();
+    if (
+      normalizedPaymentStatus !== "unpaid" &&
+      normalizedPaymentStatus !== "partial" &&
+      normalizedPaymentStatus !== "paid"
+    ) {
+      return NextResponse.json({ error: "Invalid payment status." }, { status: 400 });
+    }
+
+    await updateAppointmentPaymentStatus(
+      appointmentId,
+      normalizedPaymentStatus as "unpaid" | "partial" | "paid",
+    );
     return NextResponse.json({ ok: true });
   }
 

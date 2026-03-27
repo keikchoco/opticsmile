@@ -12,7 +12,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { ComboBox, type ComboBoxOption } from "@/components/ui/combobox";
+import { ComboBox } from "@/components/ui/combobox";
 import { toast } from "sonner";
 import { Pencil, Trash2, Plus } from "lucide-react";
 
@@ -29,6 +29,10 @@ type AppointmentRow = {
   patient: string | null;
   dentist: string | null;
   branch: string | null;
+  payment_status?: "unpaid" | "partial" | "paid";
+  payment_status_overridden?: boolean;
+  paid_amount?: number;
+  outstanding_amount?: number;
 };
 
 function formatDateTime(dateStr: string) {
@@ -80,13 +84,28 @@ function formatPhpAmount(amount: number) {
   return `PHP ${amount.toFixed(2)}`;
 }
 
+function getPaymentStatusColor(status: string) {
+  switch (status) {
+    case "paid":
+      return "bg-emerald-100 text-emerald-800";
+    case "partial":
+      return "bg-amber-100 text-amber-800";
+    default:
+      return "bg-rose-100 text-rose-800";
+  }
+}
+
 export default function AdminAppointmentsManager() {
   const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "confirmed" | "completed" | "cancelled">("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "unpaid" | "partial" | "paid">("all");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStatus, setEditingStatus] = useState<string>("");
+  const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
   const [isEditSaving, setIsEditSaving] = useState(false);
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -295,6 +314,7 @@ export default function AdminAppointmentsManager() {
   const handleEditOpen = (appointment: AppointmentRow) => {
     setEditingId(appointment.id);
     setEditingStatus(appointment.status);
+    setEditingPaymentStatus(appointment.payment_status ?? "unpaid");
   };
 
   const handleEditSave = async () => {
@@ -313,9 +333,21 @@ export default function AdminAppointmentsManager() {
         throw new Error(data.error || "Failed to update appointment");
       }
 
+      const paymentResponse = await fetch(`/api/appointments/${editingId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentStatus: editingPaymentStatus }),
+      });
+
+      if (!paymentResponse.ok) {
+        const data = await paymentResponse.json();
+        throw new Error(data.error || "Failed to update payment status");
+      }
+
       toast.success("Appointment updated successfully");
       setEditingId(null);
       setEditingStatus("");
+      setEditingPaymentStatus("unpaid");
       await fetchAppointments();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update appointment");
@@ -348,6 +380,27 @@ export default function AdminAppointmentsManager() {
     }
   };
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredAppointments = appointments.filter((appointment) => {
+    if (statusFilter !== "all" && appointment.status !== statusFilter) {
+      return false;
+    }
+    if (paymentStatusFilter !== "all" && (appointment.payment_status ?? "unpaid") !== paymentStatusFilter) {
+      return false;
+    }
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    return [
+      appointment.patient ?? "",
+      appointment.dentist ?? "",
+      appointment.branch ?? "",
+      appointment.status,
+      appointment.payment_status ?? "",
+    ].join(" ").toLowerCase().includes(normalizedQuery);
+  });
+
   if (isLoading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-6">
@@ -366,11 +419,12 @@ export default function AdminAppointmentsManager() {
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-      <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-        <p className="text-sm font-semibold text-slate-700">
-          Total Appointments: <span className="text-[#1a73e8]">{appointments.length}</span>
-        </p>
-        <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+      <div className="p-4 border-b border-slate-200 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm font-semibold text-slate-700">
+            Showing <span className="text-[#1a73e8]">{filteredAppointments.length}</span> of {appointments.length} appointments
+          </p>
+          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
           <DialogTrigger asChild>
             <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
               <Plus className="h-4 w-4" />
@@ -547,12 +601,46 @@ export default function AdminAppointmentsManager() {
               </Button>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+          </Dialog>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-4">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search patient, dentist, branch"
+            className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+          />
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as "all" | "pending" | "confirmed" | "completed" | "cancelled")}
+            className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+          >
+            <option value="all">All appointment statuses</option>
+            <option value="pending">Pending</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <select
+            value={paymentStatusFilter}
+            onChange={(event) => setPaymentStatusFilter(event.target.value as "all" | "unpaid" | "partial" | "paid")}
+            className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+          >
+            <option value="all">All payment statuses</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="partial">Partial</option>
+            <option value="paid">Paid</option>
+          </select>
+          <Button variant="outline" onClick={() => void fetchAppointments()} disabled={isLoading}>
+            {isLoading ? "Refreshing..." : "Refresh"}
+          </Button>
+        </div>
       </div>
 
-      {appointments.length === 0 ? (
+      {filteredAppointments.length === 0 ? (
         <div className="p-6 text-center">
-          <p className="text-sm text-slate-500">No appointments found.</p>
+          <p className="text-sm text-slate-500">No appointments match the selected filters.</p>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -564,11 +652,14 @@ export default function AdminAppointmentsManager() {
                 <TableHead className="w-32">Dentist</TableHead>
                 <TableHead className="w-32">Branch</TableHead>
                 <TableHead className="w-24">Status</TableHead>
+                <TableHead className="w-24">Payment</TableHead>
+                <TableHead className="w-24 text-right">Paid</TableHead>
+                <TableHead className="w-24 text-right">To Pay</TableHead>
                 <TableHead className="w-20">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {appointments.map((appointment) => (
+              {filteredAppointments.map((appointment) => (
                 <TableRow key={appointment.id} className="hover:bg-slate-50">
                   <TableCell className="text-sm text-slate-700">
                     {formatDateTime(appointment.appointment_date)}
@@ -593,6 +684,28 @@ export default function AdminAppointmentsManager() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${getPaymentStatusColor(
+                          appointment.payment_status ?? "unpaid",
+                        )}`}
+                      >
+                        {appointment.payment_status ?? "unpaid"}
+                      </span>
+                      {appointment.payment_status_overridden ? (
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                          Override
+                        </span>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right text-sm text-slate-700">
+                    {formatPhpAmount(Number(appointment.paid_amount ?? 0))}
+                  </TableCell>
+                  <TableCell className="text-right text-sm font-medium text-slate-900">
+                    {formatPhpAmount(Number(appointment.outstanding_amount ?? 0))}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-2">
                       <Dialog open={editingId === appointment.id} onOpenChange={(open) => !open && setEditingId(null)}>
                         <DialogTrigger asChild>
                           <button
@@ -604,8 +717,8 @@ export default function AdminAppointmentsManager() {
                         </DialogTrigger>
                         <DialogContent>
                           <DialogHeader>
-                            <DialogTitle>Update Appointment Status</DialogTitle>
-                            <DialogDescription>Change the status of this appointment.</DialogDescription>
+                            <DialogTitle>Edit Appointment</DialogTitle>
+                            <DialogDescription>Update appointment status and billing payment status override.</DialogDescription>
                           </DialogHeader>
 
                           <div className="space-y-4">
@@ -620,6 +733,18 @@ export default function AdminAppointmentsManager() {
                                 <option value="confirmed">Confirmed</option>
                                 <option value="completed">Completed</option>
                                 <option value="cancelled">Cancelled</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-sm font-medium text-slate-700">Payment Status Override</label>
+                              <select
+                                value={editingPaymentStatus}
+                                onChange={(e) => setEditingPaymentStatus(e.target.value as "unpaid" | "partial" | "paid")}
+                                className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
+                              >
+                                <option value="unpaid">unpaid</option>
+                                <option value="partial">partial</option>
+                                <option value="paid">paid</option>
                               </select>
                             </div>
                           </div>

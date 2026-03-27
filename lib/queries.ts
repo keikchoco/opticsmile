@@ -304,17 +304,18 @@ export async function servicesForBranch(branchId: string) {
 
   const rows = await db
     .collection("services")
-    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1, duration_minutes: 1 } })
+    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1 } })
     .sort({ name: 1 })
     .toArray();
 
   return rows.map((row) => {
-    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number });
+    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number; downpayment_percentage?: number });
     return {
       ...mapped,
       name: String((row as { name?: string }).name ?? ""),
       price: toNumber((row as { price?: number }).price),
       durationMinutes: toNumber((row as { duration_minutes?: number }).duration_minutes ?? 30),
+      downpaymentPercentage: toNumber((row as { downpayment_percentage?: number }).downpayment_percentage ?? 50),
     };
   });
 }
@@ -324,12 +325,14 @@ export async function createServiceForBranch(input: {
   name: string;
   price: number;
   durationMinutes: number;
+  downpaymentPercentage?: number;
 }) {
   const db = await getDb();
   const branchObjectId = asObjectId(input.branchId);
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
+  const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
 
   if (!branchObjectId) {
     throw new Error("Invalid branch ID.");
@@ -345,6 +348,10 @@ export async function createServiceForBranch(input: {
 
   if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
     throw new Error("Procedure length must be in 30-minute intervals.");
+  }
+
+  if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
+    throw new Error("Downpayment percentage must be between 0 and 100.");
   }
 
   const branchExists = await db.collection("branches").countDocuments({ _id: branchObjectId }, { limit: 1 });
@@ -366,13 +373,14 @@ export async function createServiceForBranch(input: {
     name: trimmedName,
     price: normalizedPrice,
     duration_minutes: normalizedDurationMinutes,
+    downpayment_percentage: normalizedDownpaymentPercentage,
   });
   return result.insertedId.toHexString();
 }
 
 export async function updateServiceForBranch(
   serviceId: string,
-  input: { branchId: string; name: string; price: number; durationMinutes: number },
+  input: { branchId: string; name: string; price: number; durationMinutes: number; downpaymentPercentage?: number },
 ) {
   const db = await getDb();
   const serviceObjectId = asObjectId(serviceId);
@@ -380,6 +388,7 @@ export async function updateServiceForBranch(
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
+  const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
 
   if (!serviceObjectId) {
     throw new Error("Invalid service ID.");
@@ -399,6 +408,10 @@ export async function updateServiceForBranch(
 
   if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
     throw new Error("Procedure length must be in 30-minute intervals.");
+  }
+
+  if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
+    throw new Error("Downpayment percentage must be between 0 and 100.");
   }
 
   const duplicate = await db.collection("services").findOne({
@@ -421,6 +434,7 @@ export async function updateServiceForBranch(
         name: trimmedName,
         price: normalizedPrice,
         duration_minutes: normalizedDurationMinutes,
+        downpayment_percentage: normalizedDownpaymentPercentage,
       },
     },
   );
@@ -835,6 +849,8 @@ export async function appointmentsForPatient(patientId: string) {
       { $match: { patient_id: patientObjectId } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
       { $unwind: { path: "$dentist_user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$branch_doc", preserveNullAndEmptyArrays: true } },
       { $sort: { appointment_date: -1 } },
@@ -849,9 +865,39 @@ export async function appointmentsForPatient(patientId: string) {
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
+      service_id?: ObjectId;
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
+      service_doc?: Array<{ name?: string; price?: number }>;
+      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_status_override?: string;
     };
+
+    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
+      const status = String(row.status ?? "").toLowerCase();
+      const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+      return isPaidStatus ? sum + toNumber(row.amount) : sum;
+    }, 0);
+    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+
+    const derivedPaymentStatus = (() => {
+      if (outstandingAmount <= 0 && servicePrice > 0) {
+        return "paid";
+      }
+      if (paidAmount > 0) {
+        return "partial";
+      }
+      return "unpaid";
+    })();
+
+    const paymentStatusOverride =
+      appointment.payment_status_override === "unpaid" ||
+      appointment.payment_status_override === "partial" ||
+      appointment.payment_status_override === "paid"
+        ? appointment.payment_status_override
+        : null;
+
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
@@ -859,8 +905,15 @@ export async function appointmentsForPatient(patientId: string) {
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
+      service_id: objectIdOrNull(appointment.service_id),
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
+      service_name: appointment.service_doc?.[0]?.name ?? null,
+      service_price: servicePrice,
+      paid_amount: Number(paidAmount.toFixed(2)),
+      outstanding_amount: outstandingAmount,
+      payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
+      payment_status_overridden: Boolean(paymentStatusOverride),
     };
   });
 }
@@ -922,6 +975,8 @@ export async function appointmentsForBranch(branchId: string) {
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
       { $unwind: { path: "$patient_user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$dentist_user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$branch_doc", preserveNullAndEmptyArrays: true } },
@@ -937,10 +992,40 @@ export async function appointmentsForBranch(branchId: string) {
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
+      service_id?: ObjectId;
       patient_user?: { name?: string };
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
+      service_doc?: Array<{ name?: string; price?: number }>;
+      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_status_override?: string;
     };
+
+    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
+      const status = String(row.status ?? "").toLowerCase();
+      const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+      return isPaidStatus ? sum + toNumber(row.amount) : sum;
+    }, 0);
+    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+
+    const derivedPaymentStatus = (() => {
+      if (outstandingAmount <= 0 && servicePrice > 0) {
+        return "paid";
+      }
+      if (paidAmount > 0) {
+        return "partial";
+      }
+      return "unpaid";
+    })();
+
+    const paymentStatusOverride =
+      appointment.payment_status_override === "unpaid" ||
+      appointment.payment_status_override === "partial" ||
+      appointment.payment_status_override === "paid"
+        ? appointment.payment_status_override
+        : null;
+
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
@@ -948,9 +1033,16 @@ export async function appointmentsForBranch(branchId: string) {
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
+      service_id: objectIdOrNull(appointment.service_id),
       patient: appointment.patient_user?.name ?? null,
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
+      service_name: appointment.service_doc?.[0]?.name ?? null,
+      service_price: servicePrice,
+      paid_amount: Number(paidAmount.toFixed(2)),
+      outstanding_amount: outstandingAmount,
+      payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
+      payment_status_overridden: Boolean(paymentStatusOverride),
     };
   });
 }
@@ -1001,6 +1093,8 @@ export async function appointmentsAll() {
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
       { $unwind: { path: "$patient_user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$dentist_user", preserveNullAndEmptyArrays: true } },
       { $unwind: { path: "$branch_doc", preserveNullAndEmptyArrays: true } },
@@ -1016,10 +1110,40 @@ export async function appointmentsAll() {
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
+      service_id?: ObjectId;
       patient_user?: { name?: string };
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
+      service_doc?: Array<{ name?: string; price?: number }>;
+      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_status_override?: string;
     };
+
+    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
+      const status = String(row.status ?? "").toLowerCase();
+      const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+      return isPaidStatus ? sum + toNumber(row.amount) : sum;
+    }, 0);
+    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+
+    const derivedPaymentStatus = (() => {
+      if (outstandingAmount <= 0 && servicePrice > 0) {
+        return "paid";
+      }
+      if (paidAmount > 0) {
+        return "partial";
+      }
+      return "unpaid";
+    })();
+
+    const paymentStatusOverride =
+      appointment.payment_status_override === "unpaid" ||
+      appointment.payment_status_override === "partial" ||
+      appointment.payment_status_override === "paid"
+        ? appointment.payment_status_override
+        : null;
+
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
@@ -1027,9 +1151,16 @@ export async function appointmentsAll() {
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
+      service_id: objectIdOrNull(appointment.service_id),
       patient: appointment.patient_user?.name ?? null,
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
+      service_name: appointment.service_doc?.[0]?.name ?? null,
+      service_price: servicePrice,
+      paid_amount: Number(paidAmount.toFixed(2)),
+      outstanding_amount: outstandingAmount,
+      payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
+      payment_status_overridden: Boolean(paymentStatusOverride),
     };
   });
 }
@@ -1041,6 +1172,22 @@ export async function updateAppointmentStatus(id: string, status: AppointmentSta
     return;
   }
   await db.collection("appointments").updateOne({ _id: appointmentId }, { $set: { status } });
+}
+
+export async function updateAppointmentPaymentStatus(
+  id: string,
+  paymentStatus: "unpaid" | "partial" | "paid",
+) {
+  const db = await getDb();
+  const appointmentId = asObjectId(id);
+  if (!appointmentId) {
+    return;
+  }
+
+  await db.collection("appointments").updateOne(
+    { _id: appointmentId },
+    { $set: { payment_status_override: paymentStatus } },
+  );
 }
 
 export async function assignDentistToAppointment(id: string, dentistId: string) {
@@ -1104,6 +1251,115 @@ export async function patientBalance(patientId: string) {
     .toArray();
 
   return toNumber(rows[0]?.balance);
+}
+
+export async function payableAppointmentsForPatient(patientId: string) {
+  const db = await getDb();
+  const patientObjectId = asObjectId(patientId);
+  if (!patientObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("appointments")
+    .aggregate([
+      {
+        $match: {
+          patient_id: patientObjectId,
+          status: { $ne: "cancelled" },
+        },
+      },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
+      {
+        $project: {
+          appointment_date: 1,
+          status: 1,
+          service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Dental Service"] },
+          service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
+          downpayment_percentage: { $ifNull: [{ $first: "$service_doc.downpayment_percentage" }, 50] },
+          paid_amount: {
+            $sum: {
+              $map: {
+                input: "$payment_docs",
+                as: "payment",
+                in: {
+                  $cond: [
+                    {
+                      $or: [
+                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "paid"] },
+                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "completed"] },
+                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "success"] },
+                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "succeeded"] },
+                      ],
+                    },
+                    { $ifNull: ["$$payment.amount", 0] },
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        $addFields: {
+          required_downpayment: {
+            $multiply: ["$service_price", { $divide: ["$downpayment_percentage", 100] }],
+          },
+          outstanding_amount: {
+            $max: [
+              0,
+              {
+                $subtract: ["$service_price", "$paid_amount"],
+              },
+            ],
+          },
+        },
+      },
+      {
+        $addFields: {
+          amount_still_due: {
+            $max: [
+              0,
+              {
+                $subtract: ["$required_downpayment", "$paid_amount"],
+              },
+            ],
+          },
+        },
+      },
+      { $match: { amount_still_due: { $gt: 0 } } },
+      { $sort: { appointment_date: -1 } },
+    ])
+    .toArray();
+
+  return rows.map((row) => {
+    const appointment = row as {
+      _id: ObjectId;
+      appointment_date?: string;
+      status?: AppointmentStatus;
+      service_name?: string;
+      service_price?: number;
+      downpayment_percentage?: number;
+      paid_amount?: number;
+      outstanding_amount?: number;
+      amount_still_due?: number;
+    };
+
+    return {
+      id: appointment._id.toHexString(),
+      appointment_date: String(appointment.appointment_date ?? ""),
+      status: String(appointment.status ?? "pending"),
+      service_name: String(appointment.service_name ?? "Dental Service"),
+      service_price: toNumber(appointment.service_price),
+      downpaymentPercentage: toNumber(appointment.downpayment_percentage ?? 50),
+      paid_amount: toNumber(appointment.paid_amount),
+      outstanding_amount: toNumber(appointment.outstanding_amount),
+      required_downpayment: toNumber(appointment.service_price) * (toNumber(appointment.downpayment_percentage ?? 50) / 100),
+      amount_still_due: toNumber(appointment.amount_still_due),
+    };
+  });
 }
 
 export async function paymentsForPatient(patientId: string) {

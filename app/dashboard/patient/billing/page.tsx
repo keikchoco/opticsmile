@@ -1,36 +1,76 @@
 import { getSessionOrRedirect } from "@/lib/auth";
-import { patientBalance, paymentsForPatient } from "@/lib/queries";
+import { payableAppointmentsForPatient, patientBalance, paymentsForPatient } from "@/lib/queries";
+import { PatientBillingManager } from "@/components/dashboard/PatientBillingManager";
+import {
+  finalizeMayaIntentByReference,
+  reconcileMayaPaymentForPatient,
+  reconcilePendingMayaPaymentsForPatient,
+} from "@/lib/payment-reconciliation";
 
-export default async function PatientBillingPage() {
+type SearchParams = {
+  payment?: string | string[];
+  rrn?: string | string[];
+  appointmentId?: string | string[];
+};
+
+function single(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function PatientBillingPage({
+  searchParams,
+}: {
+  searchParams?: Promise<SearchParams>;
+}) {
   const session = await getSessionOrRedirect();
   if (session.role !== "patient") {
     return <p className="text-red-600">Forbidden</p>;
   }
 
-  const [payments, balance] = await Promise.all([
+  const resolvedParams = await (searchParams ?? Promise.resolve({} as SearchParams));
+  const paymentValue = single(resolvedParams.payment);
+  const rrnValue = single(resolvedParams.rrn);
+  const appointmentIdValue = single(resolvedParams.appointmentId);
+
+  try {
+    await reconcilePendingMayaPaymentsForPatient(session.id, 5);
+  } catch {
+    // Keep billing page available even if background reconciliation fails.
+  }
+
+  if (paymentValue === "success") {
+    try {
+      await reconcileMayaPaymentForPatient(session.id, rrnValue);
+    } catch {
+      if (rrnValue) {
+        try {
+          await finalizeMayaIntentByReference(session.id, rrnValue);
+        } catch {
+          // Keep billing page available even if provider reconciliation is temporarily unavailable.
+        }
+      }
+    }
+  }
+
+  const [payments, balance, payableAppointments] = await Promise.all([
     paymentsForPatient(session.id),
     patientBalance(session.id),
+    payableAppointmentsForPatient(session.id),
   ]);
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#5077a1]">Billing</p>
-        <h1 className="mt-2 text-2xl font-semibold text-[#123e70]">My Billing</h1>
-        <p className="mt-1 text-sm text-[#607794]">Current balance: PHP {balance.toFixed(2)}</p>
-      </section>
-
-      <section className="rounded-xl border border-[#e7eef8] bg-white shadow-sm overflow-hidden">
-        {payments.length === 0 ? (
-          <div className="p-5 text-sm text-slate-500">No billing records yet.</div>
-        ) : null}
-        {payments.map((payment) => (
-          <div key={payment.id} className="flex items-center justify-between border-b border-slate-100 p-4 last:border-b-0">
-            <p className="text-sm text-slate-700">Appointment #{payment.appointment_id}</p>
-            <p className="text-sm font-medium text-slate-900">PHP {Number(payment.amount).toFixed(2)} - {payment.status}</p>
-          </div>
-        ))}
-      </section>
-    </div>
+    <PatientBillingManager
+      balance={balance}
+      payments={payments}
+      payableAppointments={payableAppointments}
+      initialAppointmentId={appointmentIdValue ?? null}
+      paymentResult={(() => {
+        const value = paymentValue;
+        if (value === "success" || value === "failure" || value === "cancelled") {
+          return value;
+        }
+        return null;
+      })()}
+    />
   );
 }
