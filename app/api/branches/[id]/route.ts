@@ -57,7 +57,7 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   }
 
   try {
-    const deleted = await deleteBranch(branchId);
+    const deleted = await deleteBranch(branchId, session.id);
     if (!deleted) {
       return NextResponse.json({ error: "Branch not found." }, { status: 404 });
     }

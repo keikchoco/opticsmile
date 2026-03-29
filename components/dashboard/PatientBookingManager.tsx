@@ -1,6 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type Branch = { id: string; name: string };
 type Dentist = { id: string; name: string };
@@ -10,6 +19,17 @@ type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "
 type Props = {
   initialBranchId: string | null;
   accountHolderName: string;
+};
+
+type BookingSummary = {
+  appointmentId: string;
+  dateTime: string;
+  branchName: string;
+  serviceName: string;
+  dentistName: string;
+  bookingForName: string;
+  relationship: string;
+  notes: string;
 };
 
 const MONTH_NAMES = [
@@ -144,7 +164,9 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   const [bookingForRelationship, setBookingForRelationship] = useState("self");
   const [bookingForNotes, setBookingForNotes] = useState("");
 
-  const [message, setMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [lastBooking, setLastBooking] = useState<BookingSummary | null>(null);
+  const [openViewBookingModal, setOpenViewBookingModal] = useState(false);
 
   useEffect(() => {
     fetch("/api/branches")
@@ -228,15 +250,15 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage("");
+    setErrorMessage("");
 
     if (!selectedSlot) {
-      setMessage("Please select an available time slot.");
+      setErrorMessage("Please select an available time slot.");
       return;
     }
 
     if (!bookingForName.trim()) {
-      setMessage("Please provide patient details for this booking.");
+      setErrorMessage("Please provide patient details for this booking.");
       return;
     }
 
@@ -260,11 +282,27 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
 
     const data = await res.json();
     if (!res.ok) {
-      setMessage(data.error ?? "Booking failed.");
+      setErrorMessage(data.error ?? "Booking failed.");
       return;
     }
 
-    setMessage(`Appointment booked successfully for ${toDisplayBookedDateTime(bookedSlot)}.`);
+    const selectedBranchName = branches.find((branch) => branch.id === branchId)?.name ?? "Unknown branch";
+    const selectedServiceName = services.find((service) => service.id === serviceId)?.name ?? "Unknown service";
+    const selectedDentistName = dentists.find((dentist) => dentist.id === dentistId)?.name ?? "Unassigned dentist";
+
+    const createdAppointmentId = String(data?.id ?? "").trim();
+
+    setLastBooking({
+      appointmentId: createdAppointmentId,
+      dateTime: toDisplayBookedDateTime(bookedSlot),
+      branchName: selectedBranchName,
+      serviceName: selectedServiceName,
+      dentistName: selectedDentistName,
+      bookingForName: bookingForName.trim(),
+      relationship: bookingForRelationship,
+      notes: bookingForNotes.trim(),
+    });
+    setOpenViewBookingModal(true);
     setSelectedDate("");
     setSelectedSlot("");
     setSlots([]);
@@ -459,6 +497,22 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
                 const isDisabled = slot.status !== "available";
                 const occupiedBySelected = selectedService ? getOccupiedSlots(selectedSlot, selectedService.durationMinutes).has(slot.slot) : false;
                 const isPartOfSelection = occupiedBySelected && isSelected !== true;
+                const blockedReason = (() => {
+                  if (!isDisabled) {
+                    return "";
+                  }
+
+                  if (slot.status === "booked") {
+                    return "This slot is already booked.";
+                  }
+
+                  const duration = selectedService?.durationMinutes;
+                  if (duration) {
+                    return `Not enough continuous time for the selected ${duration}-minute service.`;
+                  }
+
+                  return "Not enough continuous time for the selected service.";
+                })();
 
                 const buttonClass = isSelected
                   ? "border-[#1a73e8] bg-[#1a73e8] text-white shadow-[0_0_0_2px_rgba(26,115,232,0.18)]"
@@ -471,15 +525,16 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
                         : "cursor-not-allowed border-slate-300 bg-slate-300/60 text-slate-600 opacity-70";
 
                 return (
-                  <button
-                    key={slot.slot}
-                    type="button"
-                    disabled={isDisabled}
-                    onClick={() => setSelectedSlot(slot.slot)}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${buttonClass}`}
-                  >
-                    {slot.status === "booked" ? `${toDisplaySlot(slot.slot)} (Booked)` : toDisplaySlot(slot.slot)}
-                  </button>
+                  <div key={slot.slot} title={blockedReason || undefined} className={isDisabled ? "cursor-not-allowed" : undefined}>
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => setSelectedSlot(slot.slot)}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition ${buttonClass}`}
+                    >
+                      {slot.status === "booked" ? `${toDisplaySlot(slot.slot)} (Booked)` : toDisplaySlot(slot.slot)}
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -530,14 +585,69 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
           </div>
         ) : null}
 
-        <button className="rounded-lg bg-[#1a73e8] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1666cd]">
-          Book Appointment
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="rounded-lg bg-[#1a73e8] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1666cd]">
+            Book Appointment
+          </button>
+          {lastBooking ? (
+            <button
+              type="button"
+              onClick={() => setOpenViewBookingModal(true)}
+              className="rounded-lg border border-[#1a73e8] bg-white px-4 py-2.5 text-sm font-medium text-[#1a73e8] transition hover:bg-blue-50"
+            >
+              View Appointment
+            </button>
+          ) : null}
+        </div>
+
+        {errorMessage ? (
+          <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-sm">{errorMessage}</p>
+        ) : null}
       </form>
 
-      {message ? (
-        <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 shadow-sm">{message}</p>
-      ) : null}
+      <Dialog open={openViewBookingModal} onOpenChange={setOpenViewBookingModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Appointment Booked</DialogTitle>
+            <DialogDescription>Your appointment has been booked successfully.</DialogDescription>
+          </DialogHeader>
+
+          {lastBooking ? (
+            <div className="space-y-2 text-sm text-slate-700">
+              <p><span className="font-medium text-slate-900">Schedule:</span> {lastBooking.dateTime}</p>
+              <p><span className="font-medium text-slate-900">Branch:</span> {lastBooking.branchName}</p>
+              <p><span className="font-medium text-slate-900">Service:</span> {lastBooking.serviceName}</p>
+              <p><span className="font-medium text-slate-900">Dentist:</span> {lastBooking.dentistName}</p>
+              <p><span className="font-medium text-slate-900">Booked For:</span> {lastBooking.bookingForName}</p>
+              <p><span className="font-medium text-slate-900">Relationship:</span> {lastBooking.relationship === "self" ? "Self" : "Other"}</p>
+              {lastBooking.notes ? (
+                <div>
+                  <p className="font-medium text-slate-900">Notes</p>
+                  <p className="mt-1 whitespace-pre-wrap rounded-md border border-slate-200 bg-slate-50 px-3 py-2">{lastBooking.notes}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <Link
+              href={lastBooking?.appointmentId
+                ? `/dashboard/patient/billing?appointmentId=${encodeURIComponent(lastBooking.appointmentId)}`
+                : "/dashboard/patient/billing"}
+              className="inline-flex items-center justify-center rounded-lg border border-[#1a73e8] bg-white px-4 py-2 text-sm font-medium text-[#1a73e8] transition hover:bg-blue-50"
+            >
+              Payment
+            </Link>
+            <button
+              type="button"
+              onClick={() => setOpenViewBookingModal(false)}
+              className="rounded-lg bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1666cd]"
+            >
+              Book Another
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,5 +1,18 @@
 import { getSessionOrRedirect } from "@/lib/auth";
-import { patientsForBranch } from "@/lib/queries";
+import { appointmentsForBranch, treatmentsForBranch } from "@/lib/queries";
+import DentistPatientsTable from "@/components/dashboard/DentistPatientsTable";
+
+type StaffAppointmentRow = {
+  patient?: string | null;
+  patient_id?: string | null;
+  appointment_date?: string;
+};
+
+type StaffTreatmentRow = {
+  patient?: string | null;
+  patient_id?: string | null;
+  appointment_date?: string;
+};
 
 export default async function StaffPatientsPage() {
   const session = await getSessionOrRedirect();
@@ -16,7 +29,73 @@ export default async function StaffPatientsPage() {
     );
   }
 
-  const patients = await patientsForBranch(session.branchId);
+  const [appointments, treatments] = await Promise.all([
+    appointmentsForBranch(session.branchId) as Promise<StaffAppointmentRow[]>,
+    treatmentsForBranch(session.branchId) as Promise<StaffTreatmentRow[]>,
+  ]);
+
+  const patientMap = new Map<string, {
+    patientId: string | null;
+    name: string;
+    appointmentCount: number;
+    treatmentCount: number;
+    lastAppointmentDate: string | null;
+    lastTreatmentDate: string | null;
+  }>();
+
+  for (const row of appointments) {
+    const name = String(row.patient ?? "").trim();
+    if (!name) {
+      continue;
+    }
+
+    const key = row.patient_id || name.toLowerCase();
+    const current = patientMap.get(key) ?? {
+      patientId: row.patient_id ?? null,
+      name,
+      appointmentCount: 0,
+      treatmentCount: 0,
+      lastAppointmentDate: null,
+      lastTreatmentDate: null,
+    };
+
+    current.appointmentCount += 1;
+    if (!current.lastAppointmentDate || new Date(row.appointment_date ?? "").getTime() > new Date(current.lastAppointmentDate).getTime()) {
+      current.lastAppointmentDate = row.appointment_date ?? null;
+    }
+    patientMap.set(key, current);
+  }
+
+  for (const row of treatments) {
+    const name = String(row.patient ?? "").trim();
+    if (!name) {
+      continue;
+    }
+
+    const key = row.patient_id || name.toLowerCase();
+    const current = patientMap.get(key) ?? {
+      patientId: row.patient_id ?? null,
+      name,
+      appointmentCount: 0,
+      treatmentCount: 0,
+      lastAppointmentDate: null,
+      lastTreatmentDate: null,
+    };
+
+    current.treatmentCount += 1;
+    if (!current.lastTreatmentDate || new Date(row.appointment_date ?? "").getTime() > new Date(current.lastTreatmentDate).getTime()) {
+      current.lastTreatmentDate = row.appointment_date ?? null;
+    }
+    patientMap.set(key, current);
+  }
+
+  const patients = Array.from(patientMap.values())
+    .filter((patient) => Boolean(patient.patientId))
+    .map((patient) => ({
+      ...patient,
+      patientId: String(patient.patientId),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="space-y-5">
@@ -26,48 +105,13 @@ export default async function StaffPatientsPage() {
         <p className="mt-1 text-sm text-[#607794]">Showing only patients connected to appointments in your branch.</p>
       </section>
 
-      <section className="space-y-3 md:hidden">
-        {patients.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-sm text-slate-500">
-            No patients found for your branch.
-          </div>
-        ) : null}
-        {patients.map((patient) => (
-          <article key={patient.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="text-base font-semibold text-slate-900">{patient.name || "Unknown"}</p>
-            <p className="mt-1 break-all text-sm text-slate-600">{patient.email || "-"}</p>
-            <p className="mt-1 text-sm text-slate-600">{patient.phone || "-"}</p>
-          </article>
-        ))}
-      </section>
-
-      <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm md:block">
-        <table className="w-full min-w-160 text-left text-sm">
-          <thead className="bg-slate-50 text-slate-600">
-            <tr>
-              <th className="px-3 py-3">Name</th>
-              <th className="px-3 py-3">Email</th>
-              <th className="px-3 py-3">Phone</th>
-            </tr>
-          </thead>
-          <tbody>
-            {patients.length === 0 ? (
-              <tr>
-                <td className="px-3 py-6 text-center text-slate-500" colSpan={3}>
-                  No patients found for your branch.
-                </td>
-              </tr>
-            ) : null}
-            {patients.map((patient) => (
-              <tr key={patient.id} className="border-t border-slate-100">
-                <td className="px-3 py-3 font-medium text-slate-900">{patient.name}</td>
-                <td className="px-3 py-3 text-slate-600">{patient.email || "-"}</td>
-                <td className="px-3 py-3 text-slate-600">{patient.phone || "-"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {patients.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500 shadow-sm">
+          No patients assigned yet.
+        </div>
+      ) : (
+        <DentistPatientsTable rows={patients} historyBasePath="/dashboard/staff/patients" />
+      )}
     </div>
   );
 }

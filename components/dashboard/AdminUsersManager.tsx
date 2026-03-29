@@ -356,7 +356,7 @@ export default function AdminUsersManager({
             >
               <option value="all">All roles</option>
               {allowedRoles.map((role) => (
-                <option key={role} value={role}>
+                <option key={role} value={role} className="capitalize">
                   {role}
                 </option>
               ))}
@@ -429,10 +429,10 @@ export default function AdminUsersManager({
                         id="new-user-role"
                         value={newRole}
                         onChange={(e) => setNewRole(e.target.value as Role)}
-                        className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                        className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
                       >
                         {allowedRoles.map((role) => (
-                          <option key={role} value={role}>
+                          <option key={role} value={role} className="capitalize">
                             {role}
                           </option>
                         ))}
@@ -585,10 +585,10 @@ export default function AdminUsersManager({
                   id="edit-user-role"
                   value={editRole}
                   onChange={(e) => setEditRole(e.target.value as Role)}
-                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
                 >
                   {allowedRoles.map((role) => (
-                    <option key={role} value={role}>
+                    <option key={role} value={role} className="capitalize">
                       {role}
                     </option>
                   ))}

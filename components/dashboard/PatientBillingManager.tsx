@@ -5,8 +5,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 type PaymentRow = {
   id: string;
-  appointment_id: string | null;
   appointment_date: string;
+  booked_for_name: string;
+  service_name: string;
   amount: number;
   status: string;
 };
@@ -274,7 +275,9 @@ export function PatientBillingManager({
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50">
-                <TableHead>Appointment ID</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Service</TableHead>
+                <TableHead>Booked For</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
@@ -283,13 +286,19 @@ export function PatientBillingManager({
               {payments.map((payment) => (
                 <TableRow key={payment.id}>
                   <TableCell className="font-medium text-slate-900">
-                    #{payment.appointment_id || "—"}
+                    {formatAppointmentDate(payment.appointment_date)}
+                  </TableCell>
+                  <TableCell className="text-slate-700">
+                    {payment.service_name || "Dental Service"}
+                  </TableCell>
+                  <TableCell className="text-slate-700">
+                    {payment.booked_for_name || "Self"}
                   </TableCell>
                   <TableCell className="text-right font-medium text-slate-900">
                     {formatCurrency(Number(payment.amount))}
                   </TableCell>
                   <TableCell>
-                    <span className={`inline-block rounded-full px-2 py-1 text-xs font-medium ${
+                    <span className={`inline-block rounded-full px-2 py-1 text-xs font-medium capitalize ${
                       payment.status?.toLowerCase() === "paid" || payment.status?.toLowerCase() === "success"
                         ? "bg-emerald-100 text-emerald-700"
                         : payment.status?.toLowerCase() === "pending"

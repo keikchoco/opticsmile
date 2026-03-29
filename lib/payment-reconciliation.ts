@@ -1,6 +1,7 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/db";
 import { getMayaCheckoutDetails, normalizeMayaStatus } from "@/lib/maya";
+import { sendPaymentConfirmationEmail } from "@/lib/payment-confirmation";
 
 type PaymentIntentRecord = {
   _id: ObjectId;
@@ -65,6 +66,12 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
       },
     );
 
+    try {
+      await sendPaymentConfirmationEmail(existingPayment._id);
+    } catch {
+      // Reconciliation should continue even if email dispatch fails.
+    }
+
     return { ok: true, finalized: true, paymentId: existingPayment._id.toHexString() };
   }
 
@@ -89,6 +96,12 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
       },
     },
   );
+
+  try {
+    await sendPaymentConfirmationEmail(created.insertedId);
+  } catch {
+    // Reconciliation should continue even if email dispatch fails.
+  }
 
   return { ok: true, finalized: true, paymentId: created.insertedId.toHexString() };
 }
@@ -215,6 +228,12 @@ export async function finalizeMayaIntentByReference(
       },
     );
 
+    try {
+      await sendPaymentConfirmationEmail(existingPayment._id);
+    } catch {
+      // Finalization should continue even if email dispatch fails.
+    }
+
     return { ok: true, finalized: true, paymentId: existingPayment._id.toHexString() };
   }
 
@@ -240,6 +259,12 @@ export async function finalizeMayaIntentByReference(
       },
     },
   );
+
+  try {
+    await sendPaymentConfirmationEmail(created.insertedId);
+  } catch {
+    // Finalization should continue even if email dispatch fails.
+  }
 
   return { ok: true, finalized: true, paymentId: created.insertedId.toHexString() };
 }

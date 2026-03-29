@@ -92,7 +92,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
   }
 
   try {
-    const deleted = await deleteServiceForBranch(serviceId, branchId);
+    const deleted = await deleteServiceForBranch(serviceId, branchId, session.id);
     if (!deleted) {
       return NextResponse.json({ error: "Service not found." }, { status: 404 });
     }

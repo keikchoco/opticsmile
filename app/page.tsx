@@ -2,6 +2,15 @@
 import { BookCheck, Cross, ToolCase, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { useState, type MouseEvent } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const services = [
   {
@@ -43,6 +52,13 @@ const aboutPoints = [
 ];
 
 export default function HomePage() {
+  const [openContactModal, setOpenContactModal] = useState(false);
+
+  const scrollToServices = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    document.getElementById("services")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <div className="bg-white text-slate-800">
       <nav className="bg-white shadow-sm fixed w-full z-50">
@@ -101,13 +117,14 @@ export default function HomePage() {
             </h2>
             <div className="mt-8 flex flex-col md:flex-row gap-4">
               <a
-                href="#services"
+                href="/login"
                 className="bg-blue-600 text-white px-6 py-3 rounded-lg text-sm lg:text-lg font-semibold hover:bg-blue-700"
               >
                 Book Appointment
               </a>
               <a
-                href="#about"
+                href="#services"
+                onClick={scrollToServices}
                 className="border border-blue-600 text-blue-600 px-6 py-3 rounded-lg text-sm lg:text-lg hover:bg-blue-50 font-semibold"
               >
                 View Services
@@ -198,17 +215,51 @@ export default function HomePage() {
 
           <div className="flex flex-col md:flex-row items-center gap-4 w-full md:w-fit">
             <a
-              href="#services"
+              href="/login"
               className="bg-blue-600 text-white px-6 py-3 rounded-lg text-sm lg:text-lg font-semibold hover:bg-blue-700 w-full text-nowrap text-center"
             >
               Book Appointment
             </a>
-            <a href="#contact" className="bg-white text-blue-600 border border-blue-600 px-6 py-3 rounded-lg text-sm w-full text-center lg:text-lg font-semibold hover:bg-blue-100">
+            <button
+              type="button"
+              onClick={() => setOpenContactModal(true)}
+              className="bg-white text-blue-600 border border-blue-600 px-6 py-3 rounded-lg text-sm w-full text-center lg:text-lg font-semibold hover:bg-blue-100"
+            >
               Contact Us
-            </a>
+            </button>
           </div>
         </div>
       </section>
+
+      <Dialog open={openContactModal} onOpenChange={setOpenContactModal}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Contact Us</DialogTitle>
+            <DialogDescription>Reach us directly using the details below.</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 text-sm text-slate-700">
+            <p>
+              <span className="font-medium text-slate-900">Contact number:</span>{" "}
+              09177171202
+            </p>
+            <p>
+              <span className="font-medium text-slate-900">Email:</span>{" "}
+              suguitanodie@gmail.com
+            </p>
+          </div>
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setOpenContactModal(false)}
+              className="rounded-lg bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1666cd]"
+            >
+              Close
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Footer */}
       <footer className="bg-[#1976D2] text-white py-8 mt-2 font-semibold">

@@ -26,7 +26,16 @@ function mapId<T extends { _id: ObjectId }>(doc: T) {
 }
 
 function objectIdOrNull(value: unknown) {
-  return value instanceof ObjectId ? value.toHexString() : null;
+  if (value instanceof ObjectId) {
+    return value.toHexString();
+  }
+
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  return null;
 }
 
 function toNumber(value: unknown) {
@@ -165,11 +174,21 @@ export async function registerUser(input: {
   phone: string;
 }) {
   const db = await getDb();
+  const trimmedEmail = input.email.trim();
+
+  const duplicate = await db.collection("users").findOne({
+    email: { $regex: `^${escapeRegExp(trimmedEmail)}$`, $options: "i" },
+  });
+
+  if (duplicate) {
+    throw new Error("A user with this email already exists.");
+  }
+
   const hash = await bcrypt.hash(input.password, 10);
   const branchObjectId = input.branchId ? asObjectId(input.branchId) : null;
   const result = await db.collection("users").insertOne({
     name: input.name,
-    email: input.email,
+    email: trimmedEmail,
     password: hash,
     role: input.role,
     branch_id: branchObjectId,
@@ -180,7 +199,11 @@ export async function registerUser(input: {
 
 export async function branchesAll() {
   const db = await getDb();
-  const rows = await db.collection("branches").find().sort({ name: 1 }).toArray();
+  const rows = await db
+    .collection("branches")
+    .find({ deleted_at: { $exists: false }, permanently_deleted: { $ne: true } })
+    .sort({ name: 1 })
+    .toArray();
   return rows.map((row) => {
     const mapped = mapId(row as { _id: ObjectId; name?: string; address?: string; phone?: string });
     return {
@@ -211,6 +234,7 @@ export async function createBranch(input: { name: string; address: string; phone
   }
 
   const duplicate = await db.collection("branches").findOne({
+    deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
 
@@ -251,6 +275,7 @@ export async function updateBranch(branchId: string, input: { name: string; addr
 
   const duplicate = await db.collection("branches").findOne({
     _id: { $ne: branchObjectId },
+    deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
 
@@ -261,7 +286,7 @@ export async function updateBranch(branchId: string, input: { name: string; addr
   const result = await db
     .collection("branches")
     .updateOne(
-      { _id: branchObjectId },
+      { _id: branchObjectId, deleted_at: { $exists: false } },
       {
         $set: {
           name: trimmedName,
@@ -274,7 +299,7 @@ export async function updateBranch(branchId: string, input: { name: string; addr
   return result.matchedCount > 0;
 }
 
-export async function deleteBranch(branchId: string) {
+export async function deleteBranch(branchId: string, deletedBy?: string) {
   const db = await getDb();
   const branchObjectId = asObjectId(branchId);
 
@@ -291,8 +316,20 @@ export async function deleteBranch(branchId: string) {
     throw new Error("Cannot delete branch while users or appointments are assigned to it.");
   }
 
-  const result = await db.collection("branches").deleteOne({ _id: branchObjectId });
-  return result.deletedCount > 0;
+  const deletedByValue = deletedBy
+    ? (asObjectId(deletedBy) ?? deletedBy)
+    : null;
+
+  const result = await db.collection("branches").updateOne(
+    { _id: branchObjectId, deleted_at: { $exists: false } },
+    {
+      $set: {
+        deleted_at: new Date(),
+        ...(deletedByValue ? { deleted_by: deletedByValue } : {}),
+      },
+    },
+  );
+  return result.matchedCount > 0;
 }
 
 export async function servicesForBranch(branchId: string) {
@@ -304,7 +341,10 @@ export async function servicesForBranch(branchId: string) {
 
   const rows = await db
     .collection("services")
-    .find({ branch_id: branchObjectId }, { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1 } })
+    .find(
+      { branch_id: branchObjectId, deleted_at: { $exists: false }, permanently_deleted: { $ne: true } },
+      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1 } },
+    )
     .sort({ name: 1 })
     .toArray();
 
@@ -361,6 +401,7 @@ export async function createServiceForBranch(input: {
 
   const duplicate = await db.collection("services").findOne({
     branch_id: branchObjectId,
+    deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
 
@@ -417,6 +458,7 @@ export async function updateServiceForBranch(
   const duplicate = await db.collection("services").findOne({
     _id: { $ne: serviceObjectId },
     branch_id: branchObjectId,
+    deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
 
@@ -428,6 +470,7 @@ export async function updateServiceForBranch(
     {
       _id: serviceObjectId,
       branch_id: branchObjectId,
+      deleted_at: { $exists: false },
     },
     {
       $set: {
@@ -442,7 +485,7 @@ export async function updateServiceForBranch(
   return result.matchedCount > 0;
 }
 
-export async function deleteServiceForBranch(serviceId: string, branchId: string) {
+export async function deleteServiceForBranch(serviceId: string, branchId: string, deletedBy?: string) {
   const db = await getDb();
   const serviceObjectId = asObjectId(serviceId);
   const branchObjectId = asObjectId(branchId);
@@ -455,20 +498,25 @@ export async function deleteServiceForBranch(serviceId: string, branchId: string
     throw new Error("Invalid branch ID.");
   }
 
-  const appointmentsUsingService = await db
-    .collection("appointments")
-    .countDocuments({ service_id: serviceObjectId }, { limit: 1 });
+  const deletedByValue = deletedBy
+    ? (asObjectId(deletedBy) ?? deletedBy)
+    : null;
 
-  if (appointmentsUsingService > 0) {
-    throw new Error("Cannot delete service because it is already used in appointments.");
-  }
+  const result = await db.collection("services").updateOne(
+    {
+      _id: serviceObjectId,
+      branch_id: branchObjectId,
+      deleted_at: { $exists: false },
+    },
+    {
+      $set: {
+        deleted_at: new Date(),
+        ...(deletedByValue ? { deleted_by: deletedByValue } : {}),
+      },
+    },
+  );
 
-  const result = await db.collection("services").deleteOne({
-    _id: serviceObjectId,
-    branch_id: branchObjectId,
-  });
-
-  return result.deletedCount > 0;
+  return result.matchedCount > 0;
 }
 
 export async function dentistsByBranch(branchId: string) {
@@ -556,7 +604,7 @@ export async function patientsForBranch(branchId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { branch_id: branchObjectId } },
+      { $match: { branch_id: branchObjectId, permanently_deleted: { $ne: true } } },
       {
         $lookup: {
           from: "users",
@@ -673,6 +721,7 @@ export async function createAppointment(input: {
       {
         $match: {
           dentist_id: dentistId,
+          permanently_deleted: { $ne: true },
           status: { $ne: "cancelled" },
           appointment_date: {
             $gte: `${slotDate}T00:00`,
@@ -778,6 +827,7 @@ export async function availableSlotsForDentistByDate(input: {
       {
         $match: {
           dentist_id: dentistId,
+          permanently_deleted: { $ne: true },
           status: { $ne: "cancelled" },
           appointment_date: {
             $gte: `${input.date}T00:00`,
@@ -846,7 +896,7 @@ export async function appointmentsForPatient(patientId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { patient_id: patientObjectId } },
+      { $match: { patient_id: patientObjectId, permanently_deleted: { $ne: true } } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
       { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
@@ -928,7 +978,7 @@ export async function appointmentsForDentist(dentistId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { dentist_id: dentistObjectId } },
+      { $match: { dentist_id: dentistObjectId, permanently_deleted: { $ne: true } } },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
       { $unwind: { path: "$patient_user", preserveNullAndEmptyArrays: true } },
@@ -945,6 +995,8 @@ export async function appointmentsForDentist(dentistId: string) {
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
+      booking_for_name?: string;
+      dentist_note?: string;
       patient_user?: { name?: string };
       branch_doc?: { name?: string };
     };
@@ -955,10 +1007,25 @@ export async function appointmentsForDentist(dentistId: string) {
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
+      booking_for_name: String(appointment.booking_for_name ?? ""),
+      dentist_note: String(appointment.dentist_note ?? ""),
       patient: appointment.patient_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
     };
   });
+}
+
+export async function updateAppointmentDentistNote(id: string, dentistNote: string) {
+  const db = await getDb();
+  const appointmentId = asObjectId(id);
+  if (!appointmentId) {
+    return;
+  }
+
+  await db.collection("appointments").updateOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    { $set: { dentist_note: dentistNote } },
+  );
 }
 
 export async function appointmentsForBranch(branchId: string) {
@@ -971,7 +1038,7 @@ export async function appointmentsForBranch(branchId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { branch_id: branchObjectId } },
+      { $match: { branch_id: branchObjectId, permanently_deleted: { $ne: true } } },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
@@ -993,6 +1060,8 @@ export async function appointmentsForBranch(branchId: string) {
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
       service_id?: ObjectId;
+      booking_for_name?: string;
+      dentist_note?: string;
       patient_user?: { name?: string };
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
@@ -1034,6 +1103,8 @@ export async function appointmentsForBranch(branchId: string) {
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
       service_id: objectIdOrNull(appointment.service_id),
+      booking_for_name: String(appointment.booking_for_name ?? ""),
+      dentist_note: String(appointment.dentist_note ?? ""),
       patient: appointment.patient_user?.name ?? null,
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
@@ -1059,6 +1130,7 @@ export async function appointmentBelongsToDentist(appointmentId: string, dentist
     {
       _id: appointmentObjectId,
       dentist_id: dentistObjectId,
+      permanently_deleted: { $ne: true },
     },
     { limit: 1 },
   );
@@ -1078,6 +1150,7 @@ export async function appointmentBelongsToBranch(appointmentId: string, branchId
     {
       _id: appointmentObjectId,
       branch_id: branchObjectId,
+      permanently_deleted: { $ne: true },
     },
     { limit: 1 },
   );
@@ -1090,6 +1163,7 @@ export async function appointmentsAll() {
   const rows = await db
     .collection("appointments")
     .aggregate([
+      { $match: { permanently_deleted: { $ne: true } } },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
@@ -1171,7 +1245,10 @@ export async function updateAppointmentStatus(id: string, status: AppointmentSta
   if (!appointmentId) {
     return;
   }
-  await db.collection("appointments").updateOne({ _id: appointmentId }, { $set: { status } });
+  await db.collection("appointments").updateOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    { $set: { status } },
+  );
 }
 
 export async function updateAppointmentPaymentStatus(
@@ -1185,7 +1262,7 @@ export async function updateAppointmentPaymentStatus(
   }
 
   await db.collection("appointments").updateOne(
-    { _id: appointmentId },
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
     { $set: { payment_status_override: paymentStatus } },
   );
 }
@@ -1197,7 +1274,10 @@ export async function assignDentistToAppointment(id: string, dentistId: string) 
   if (!appointmentId || !dentistObjectId) {
     return;
   }
-  await db.collection("appointments").updateOne({ _id: appointmentId }, { $set: { dentist_id: dentistObjectId } });
+  await db.collection("appointments").updateOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    { $set: { dentist_id: dentistObjectId } },
+  );
 }
 
 export async function countUpcoming(patientId: string) {
@@ -1208,7 +1288,11 @@ export async function countUpcoming(patientId: string) {
   }
   return db
     .collection("appointments")
-    .countDocuments({ patient_id: patientObjectId, status: { $in: ["pending", "confirmed"] } });
+    .countDocuments({
+      patient_id: patientObjectId,
+      status: { $in: ["pending", "confirmed"] },
+      permanently_deleted: { $ne: true },
+    });
 }
 
 export async function countCompleted(patientId: string) {
@@ -1217,7 +1301,11 @@ export async function countCompleted(patientId: string) {
   if (!patientObjectId) {
     return 0;
   }
-  return db.collection("appointments").countDocuments({ patient_id: patientObjectId, status: "completed" });
+  return db.collection("appointments").countDocuments({
+    patient_id: patientObjectId,
+    status: "completed",
+    permanently_deleted: { $ne: true },
+  });
 }
 
 export async function patientBalance(patientId: string) {
@@ -1230,7 +1318,7 @@ export async function patientBalance(patientId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { patient_id: patientObjectId } },
+      { $match: { patient_id: patientObjectId, permanently_deleted: { $ne: true } } },
       { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
       { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
       {
@@ -1266,6 +1354,7 @@ export async function payableAppointmentsForPatient(patientId: string) {
       {
         $match: {
           patient_id: patientObjectId,
+          permanently_deleted: { $ne: true },
           status: { $ne: "cancelled" },
         },
       },
@@ -1375,7 +1464,14 @@ export async function paymentsForPatient(patientId: string) {
       { $lookup: { from: "appointments", localField: "appointment_id", foreignField: "_id", as: "appointment_doc" } },
       { $unwind: "$appointment_doc" },
       { $match: { "appointment_doc.patient_id": patientObjectId } },
-      { $addFields: { appointment_date: "$appointment_doc.appointment_date" } },
+      { $lookup: { from: "services", localField: "appointment_doc.service_id", foreignField: "_id", as: "service_doc" } },
+      {
+        $addFields: {
+          appointment_date: "$appointment_doc.appointment_date",
+          booked_for_name: "$appointment_doc.booking_for_name",
+          service_name: { $first: "$service_doc.name" },
+        },
+      },
       { $sort: { created_at: -1 } },
     ])
     .toArray();
@@ -1385,6 +1481,8 @@ export async function paymentsForPatient(patientId: string) {
       _id: ObjectId;
       appointment_id?: ObjectId;
       appointment_date?: string;
+      booked_for_name?: string;
+      service_name?: string;
       amount?: number;
       status?: string;
     };
@@ -1392,6 +1490,8 @@ export async function paymentsForPatient(patientId: string) {
       id: payment._id.toHexString(),
       appointment_id: objectIdOrNull(payment.appointment_id),
       appointment_date: String(payment.appointment_date ?? ""),
+      booked_for_name: String(payment.booked_for_name ?? "").trim() || "Self",
+      service_name: String(payment.service_name ?? "").trim() || "Dental Service",
       amount: toNumber(payment.amount),
       status: String(payment.status ?? ""),
     };
@@ -1408,11 +1508,42 @@ export async function treatmentsForPatient(patientId: string) {
   const rows = await db
     .collection("treatments")
     .aggregate([
-      { $lookup: { from: "appointments", localField: "appointment_id", foreignField: "_id", as: "appointment_doc" } },
+      {
+        $addFields: {
+          appointment_ref: {
+            $convert: {
+              input: "$appointment_id",
+              to: "objectId",
+              onError: null,
+              onNull: null,
+            },
+          },
+          service_ref: {
+            $convert: {
+              input: "$service_id",
+              to: "objectId",
+              onError: null,
+              onNull: null,
+            },
+          },
+        },
+      },
+      { $lookup: { from: "appointments", localField: "appointment_ref", foreignField: "_id", as: "appointment_doc" } },
       { $unwind: "$appointment_doc" },
       { $match: { "appointment_doc.patient_id": patientObjectId } },
-      { $lookup: { from: "services", localField: "appointment_doc.service_id", foreignField: "_id", as: "service_doc" } },
-      { $addFields: { appointment_date: "$appointment_doc.appointment_date", service: { $first: "$service_doc.name" } } },
+      { $lookup: { from: "services", localField: "service_ref", foreignField: "_id", as: "service_doc_from_treatment" } },
+      { $lookup: { from: "services", localField: "appointment_doc.service_id", foreignField: "_id", as: "service_doc_from_appointment" } },
+      {
+        $addFields: {
+          appointment_date: "$appointment_doc.appointment_date",
+          service: {
+            $ifNull: [
+              { $first: "$service_doc_from_treatment.name" },
+              { $first: "$service_doc_from_appointment.name" },
+            ],
+          },
+        },
+      },
       { $sort: { created_at: -1 } },
     ])
     .toArray();
@@ -1447,31 +1578,115 @@ export async function treatmentsForDentist(dentistId: string) {
   }
 
   const rows = await db
-    .collection("treatments")
+    .collection("appointments")
     .aggregate([
-      { $lookup: { from: "appointments", localField: "appointment_id", foreignField: "_id", as: "appointment_doc" } },
-      { $unwind: "$appointment_doc" },
-      { $match: { "appointment_doc.dentist_id": dentistObjectId } },
-      { $lookup: { from: "users", localField: "appointment_doc.patient_id", foreignField: "_id", as: "patient_user" } },
-      { $addFields: { patient: { $first: "$patient_user.name" } } },
-      { $sort: { created_at: -1 } },
+      { $match: { dentist_id: dentistObjectId, permanently_deleted: { $ne: true } } },
+      { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      {
+        $lookup: {
+          from: "treatments",
+          let: { appointmentId: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$appointment_id", "$$appointmentId"] } } },
+            { $sort: { created_at: -1 } },
+            { $limit: 1 },
+          ],
+          as: "latest_treatment",
+        },
+      },
+      {
+        $addFields: {
+          patient: { $first: "$patient_user.name" },
+          service: { $first: "$service_doc.name" },
+          treatment_doc: { $first: "$latest_treatment" },
+        },
+      },
+      { $sort: { appointment_date: -1 } },
     ])
     .toArray();
 
   return rows.map((row) => {
     const treatment = row as {
       _id: ObjectId;
-      appointment_id?: ObjectId;
+      patient_id?: ObjectId;
       patient?: string;
-      diagnosis?: string;
-      procedure_name?: string;
+      booking_for_name?: string;
+      appointment_date?: string;
+      service?: string;
+      treatment_doc?: { diagnosis?: string; procedure_name?: string };
     };
     return {
       id: treatment._id.toHexString(),
-      appointment_id: objectIdOrNull(treatment.appointment_id),
+      appointment_id: treatment._id.toHexString(),
+      patient_id: objectIdOrNull(treatment.patient_id),
       patient: String(treatment.patient ?? ""),
-      diagnosis: String(treatment.diagnosis ?? ""),
-      procedure_name: String(treatment.procedure_name ?? ""),
+      booking_for_name: String(treatment.booking_for_name ?? ""),
+      appointment_date: String(treatment.appointment_date ?? ""),
+      service: String(treatment.service ?? ""),
+      diagnosis: String(treatment.treatment_doc?.diagnosis ?? ""),
+      procedure_name: String(treatment.treatment_doc?.procedure_name ?? ""),
+    };
+  });
+}
+
+export async function treatmentsForBranch(branchId: string) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+  if (!branchObjectId) {
+    return [];
+  }
+
+  const rows = await db
+    .collection("appointments")
+    .aggregate([
+      { $match: { branch_id: branchObjectId, permanently_deleted: { $ne: true } } },
+      { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
+      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+      {
+        $lookup: {
+          from: "treatments",
+          let: { appointmentId: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$appointment_id", "$$appointmentId"] } } },
+            { $sort: { created_at: -1 } },
+            { $limit: 1 },
+          ],
+          as: "latest_treatment",
+        },
+      },
+      {
+        $addFields: {
+          patient: { $first: "$patient_user.name" },
+          service: { $first: "$service_doc.name" },
+          treatment_doc: { $first: "$latest_treatment" },
+        },
+      },
+      { $sort: { appointment_date: -1 } },
+    ])
+    .toArray();
+
+  return rows.map((row) => {
+    const treatment = row as {
+      _id: ObjectId;
+      patient_id?: ObjectId;
+      patient?: string;
+      booking_for_name?: string;
+      appointment_date?: string;
+      service?: string;
+      treatment_doc?: { diagnosis?: string; procedure_name?: string };
+    };
+
+    return {
+      id: treatment._id.toHexString(),
+      appointment_id: treatment._id.toHexString(),
+      patient_id: objectIdOrNull(treatment.patient_id),
+      patient: String(treatment.patient ?? ""),
+      booking_for_name: String(treatment.booking_for_name ?? ""),
+      appointment_date: String(treatment.appointment_date ?? ""),
+      service: String(treatment.service ?? ""),
+      diagnosis: String(treatment.treatment_doc?.diagnosis ?? ""),
+      procedure_name: String(treatment.treatment_doc?.procedure_name ?? ""),
     };
   });
 }

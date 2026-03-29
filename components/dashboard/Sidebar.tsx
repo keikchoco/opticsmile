@@ -13,6 +13,7 @@ import {
   Settings,
   LogOut,
   Plus,
+  Trash2,
 } from "lucide-react";
 import type { Role, UserSession } from "@/lib/types";
 import Image from "next/image";
@@ -28,6 +29,7 @@ type NavItem = {
 const navByRole: Record<Role, NavItem[]> = {
   patient: [
     { href: "/dashboard/patient", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/dashboard/profile", label: "Profile", icon: Settings },
     {
       href: "/dashboard/patient/booking",
       label: "Book Appointment",
@@ -47,6 +49,8 @@ const navByRole: Record<Role, NavItem[]> = {
   ],
   dentist: [
     { href: "/dashboard/dentist", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/dashboard/profile", label: "Profile", icon: Settings },
+    { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
     {
       href: "/dashboard/dentist/schedule",
       label: "My Schedule",
@@ -60,6 +64,8 @@ const navByRole: Record<Role, NavItem[]> = {
   ],
   staff: [
     { href: "/dashboard/staff", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/dashboard/profile", label: "Profile", icon: Settings },
+    { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
     {
       href: "/dashboard/staff/appointments",
       label: "Appointments",
@@ -69,6 +75,8 @@ const navByRole: Record<Role, NavItem[]> = {
   ],
   admin: [
     { href: "/dashboard/admin", label: "Dashboard", icon: LayoutDashboard },
+    { href: "/dashboard/profile", label: "Profile", icon: Settings },
+    { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
     {
       href: "/dashboard/admin/appointments",
       label: "Appointments",
@@ -173,7 +181,7 @@ export default function Sidebar({ user, className, onNavigate }: SidebarProps) {
         onSubmit={handleLogout}
         className="mt-auto border-t border-[#e8eef7] pt-5"
       >
-        <button className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[#6f84a0] hover:bg-[#f5f8fd]">
+        <button className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[#1e2022] hover:bg-[#ff6e6e] hover:cursor-pointer">
           <LogOut className="h-5 w-5" />
           Logout
         </button>

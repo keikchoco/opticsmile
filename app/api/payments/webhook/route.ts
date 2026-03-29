@@ -6,6 +6,7 @@ import {
   normalizeMayaStatus,
   verifyMayaWebhookSignature,
 } from "@/lib/maya";
+import { sendPaymentConfirmationEmail } from "@/lib/payment-confirmation";
 
 type PaymentIntentRecord = {
   _id: ObjectId;
@@ -115,6 +116,12 @@ export async function POST(req: Request) {
       },
     );
 
+    try {
+      await sendPaymentConfirmationEmail(existingPayment._id);
+    } catch (error) {
+      console.error("Payment confirmation email failed:", error);
+    }
+
     return NextResponse.json({ ok: true, status: normalizedStatus, paymentId: existingPayment._id.toHexString() });
   }
 
@@ -139,6 +146,12 @@ export async function POST(req: Request) {
       },
     },
   );
+
+  try {
+    await sendPaymentConfirmationEmail(created.insertedId);
+  } catch (error) {
+    console.error("Payment confirmation email failed:", error);
+  }
 
   return NextResponse.json({ ok: true, status: normalizedStatus, paymentId: created.insertedId.toHexString() });
 }

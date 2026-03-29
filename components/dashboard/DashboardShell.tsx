@@ -86,7 +86,7 @@ export default function DashboardShell({
       </div>
 
       <section className="flex-1">
-        <header className="border-b border-[#e5ecf5] bg-[#ffffff] px-4 py-3 md:px-8 md:py-4">
+        {/* <header className="border-b border-[#e5ecf5] bg-[#ffffff] px-4 py-3 md:px-8 md:py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button
@@ -97,7 +97,7 @@ export default function DashboardShell({
               >
                 <Menu className="h-4 w-4" />
               </button>
-              {/* <div className="hidden items-center rounded-full border border-[#e6edf7] bg-[#f6f9fd] p-1 lg:flex">
+              <div className="hidden items-center rounded-full border border-[#e6edf7] bg-[#f6f9fd] p-1 lg:flex">
                 {roleTabs.map((role) => (
                   <Link
                     key={role}
@@ -112,7 +112,7 @@ export default function DashboardShell({
                     {role}
                   </Link>
                 ))}
-              </div> */}
+              </div>
             </div>
 
             <div className="flex items-center gap-3 ml-auto">
@@ -137,7 +137,7 @@ export default function DashboardShell({
               </div>
             </div>
           </div>
-        </header>
+        </header> */}
 
         <main className="p-5 md:p-8">{children}</main>
       </section>

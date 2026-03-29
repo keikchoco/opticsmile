@@ -4,6 +4,17 @@ import { verifySessionToken } from "@/lib/auth";
 
 export function proxy(req: NextRequest) {
   const token = req.cookies.get("opticsmile_auth")?.value;
+  const developmentEnv = process.env.DEVELOPMENT?.trim().toLowerCase();
+  const isDevelopment =
+    developmentEnv !== undefined
+      ? developmentEnv === "true"
+      : process.env.NODE_ENV === "development";
+
+  if (req.nextUrl.pathname.startsWith("/testing")) {
+    if (!isDevelopment) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+  }
 
   if (req.nextUrl.pathname.startsWith("/dashboard")) {
     if (!token || !verifySessionToken(token)) {
@@ -16,5 +27,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*"],
+  matcher: ["/dashboard/:path*", "/testing", "/testing/:path*"],
 };

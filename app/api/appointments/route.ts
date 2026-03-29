@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { ObjectId } from "mongodb";
 import { getSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
 import {
   appointmentsAll,
   appointmentsForBranch,
@@ -7,6 +9,63 @@ import {
   appointmentsForPatient,
   createAppointment,
 } from "@/lib/queries";
+
+function formatAppointmentDateLabel(isoDate: string) {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) {
+    return isoDate;
+  }
+
+  return date.toLocaleString("en-PH", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+async function sendBookingDownpaymentEmail(input: {
+  req: Request;
+  patientEmail: string;
+  patientName: string;
+  bookedForName: string;
+  appointmentDate: string;
+  branchName: string;
+  serviceName: string;
+  dentistName: string;
+}) {
+  const sendUrl = new URL("/api/send", input.req.url);
+  const from = process.env.RESEND_FROM?.trim() || `no-reply@${process.env.EMAIL_DOMAIN}`;
+  const whenLabel = formatAppointmentDateLabel(input.appointmentDate);
+
+  const payload = {
+    from,
+    to: [input.patientEmail],
+    subject: "Appointment Booked - Please Complete Downpayment",
+    content: {
+      title: "Booking Received",
+      name: input.patientName,
+      content:
+        `Your appointment slot has been reserved for ${whenLabel}. ` +
+        `Booked for: ${input.bookedForName}. ` +
+        `Service: ${input.serviceName}. Dentist: ${input.dentistName}. Branch: ${input.branchName}. ` +
+        "Please pay your required downpayment in Billing to confirm your booking slot.",
+    },
+  };
+
+  const response = await fetch(sendUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const errorBody = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+    const message = errorBody?.error?.message || `Email request failed with status ${response.status}`;
+    throw new Error(message);
+  }
+}
 
 export async function GET() {
   const session = await getSession();
@@ -68,7 +127,38 @@ export async function POST(req: Request) {
         notes: bookingForNotes,
       },
     });
-    return NextResponse.json({ ok: true, id });
+
+    let emailSent = true;
+    try {
+      const db = await getDb();
+      const [branch, service, dentist] = await Promise.all([
+        ObjectId.isValid(branchId)
+          ? db.collection("branches").findOne({ _id: new ObjectId(branchId) }, { projection: { name: 1 } })
+          : Promise.resolve(null),
+        ObjectId.isValid(serviceId)
+          ? db.collection("services").findOne({ _id: new ObjectId(serviceId) }, { projection: { name: 1 } })
+          : Promise.resolve(null),
+        ObjectId.isValid(dentistId)
+          ? db.collection("users").findOne({ _id: new ObjectId(dentistId) }, { projection: { name: 1 } })
+          : Promise.resolve(null),
+      ]);
+
+      await sendBookingDownpaymentEmail({
+        req,
+        patientEmail: session.email,
+        patientName: session.name,
+        bookedForName: bookingForName,
+        appointmentDate: date,
+        branchName: String(branch?.name ?? "our clinic").trim() || "our clinic",
+        serviceName: String(service?.name ?? "Dental service").trim() || "Dental service",
+        dentistName: String(dentist?.name ?? "our dentist").trim() || "our dentist",
+      });
+    } catch (emailError) {
+      emailSent = false;
+      console.error("Booking downpayment email failed:", emailError);
+    }
+
+    return NextResponse.json({ ok: true, id, emailSent });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create appointment.";
     return NextResponse.json({ error: message }, { status: 409 });
