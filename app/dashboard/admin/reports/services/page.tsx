@@ -76,19 +76,24 @@ function toDate(value: unknown, fallbackId: string) {
 function resolveRange(range: string, startRaw: string, endRaw: string) {
   const now = new Date();
   const end = new Date(now);
+  end.setHours(23, 59, 59, 999);
   let start: Date | null = null;
 
   if (range === "7d") {
     start = new Date(now);
     start.setDate(now.getDate() - 6);
+    start.setHours(0, 0, 0, 0);
   } else if (range === "30d") {
     start = new Date(now);
     start.setDate(now.getDate() - 29);
+    start.setHours(0, 0, 0, 0);
   } else if (range === "90d") {
     start = new Date(now);
     start.setDate(now.getDate() - 89);
+    start.setHours(0, 0, 0, 0);
   } else if (range === "month") {
     start = new Date(now.getFullYear(), now.getMonth(), 1);
+    start.setHours(0, 0, 0, 0);
   } else if (range === "custom") {
     start = startRaw ? normalizeDateStart(startRaw) : null;
     const customEnd = endRaw ? normalizeDateEnd(endRaw) : null;

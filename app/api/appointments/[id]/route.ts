@@ -384,9 +384,37 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     }
 
     const note = String(body?.onsitePaymentNote ?? "").trim();
+    const onsiteDiscountRaw = body?.onsiteBillingDiscount;
+    const onsiteDiscount = (() => {
+      if (onsiteDiscountRaw === null || onsiteDiscountRaw === undefined) {
+        return null;
+      }
+
+      if (typeof onsiteDiscountRaw !== "object") {
+        return null;
+      }
+
+      const normalizedType = onsiteDiscountRaw.type === "percent" || onsiteDiscountRaw.type === "flat"
+        ? onsiteDiscountRaw.type
+        : null;
+      const normalizedValue = Number(onsiteDiscountRaw.value ?? 0);
+      const normalizedReason = String(onsiteDiscountRaw.reason ?? "").trim();
+
+      if (!normalizedType || !Number.isFinite(normalizedValue) || normalizedValue <= 0) {
+        return null;
+      }
+
+      return {
+        type: normalizedType,
+        value: normalizedValue,
+        reason: normalizedReason,
+      };
+    })();
+
     const result = await settleAppointmentOutstandingOnsite(appointmentId, {
       receivedBy: session.id,
       note,
+      discount: onsiteDiscount,
     });
 
     if (!result.ok) {

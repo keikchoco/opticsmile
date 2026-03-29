@@ -37,8 +37,9 @@ type Appointment = {
 };
 
 type Dentist = { id: string; name: string };
-type Service = { id: string; name: string; durationMinutes: number };
+type Service = { id: string; name: string; durationMinutes: number; price: number };
 type Patient = { id: string; name: string; email?: string };
+type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "unavailable" };
 
 const statusOptions = ["pending", "confirmed", "completed", "cancelled"] as const;
 
@@ -59,6 +60,30 @@ function formatPhpAmount(amount: number) {
   return `PHP ${amount.toFixed(2)}`;
 }
 
+function toDisplaySlot(slot: string) {
+  const date = new Date(slot);
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+}
+
+function addMinutesToSlot(slot: string, minutes: number): string {
+  const date = new Date(slot);
+  date.setMinutes(date.getMinutes() + minutes);
+  return date.toISOString();
+}
+
+function getOccupiedSlots(startSlot: string, durationMinutes: number): Set<string> {
+  const occupied = new Set<string>();
+  for (let i = 0; i < durationMinutes / 30; i++) {
+    occupied.add(addMinutesToSlot(startSlot, i * 30));
+  }
+  return occupied;
+}
+
+function getTodayIso() {
+  const today = new Date();
+  return today.toISOString().split("T")[0];
+}
+
 function formatPatientOptionLabel(patient: Patient) {
   const name = String(patient.name ?? "").trim();
   const email = String(patient.email ?? "").trim();
@@ -73,6 +98,9 @@ export default function StaffAppointmentsPage() {
   const [dentists, setDentists] = useState<Dentist[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
+  const [slots, setSlots] = useState<SlotOption[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [staffBranchId, setStaffBranchId] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | string>("all");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "unpaid" | "partial" | "paid">("all");
   const [query, setQuery] = useState("");
@@ -97,8 +125,8 @@ export default function StaffAppointmentsPage() {
     patientId: "",
     dentistId: "",
     serviceId: "",
-    date: "",
-    time: "09:00",
+    date: getTodayIso(),
+    selectedSlot: "",
     notes: "",
   });
 
@@ -111,10 +139,12 @@ export default function StaffAppointmentsPage() {
         fetch("/api/services"),
         fetch("/api/patients"),
       ]);
+      const profileRes = await fetch("/api/profile");
       const appointmentsBody = (await appointmentsRes.json().catch(() => [])) as Appointment[] | { error?: string };
       const dentistsBody = (await dentistsRes.json().catch(() => [])) as Dentist[] | { error?: string };
       const servicesBody = (await servicesRes.json().catch(() => [])) as Service[] | { error?: string };
       const patientsBody = (await patientsRes.json().catch(() => [])) as Patient[] | { error?: string };
+      const profileBody = (await profileRes.json().catch(() => ({}))) as { branchId?: string | null };
 
       if (!appointmentsRes.ok || !Array.isArray(appointmentsBody)) {
         const message = !Array.isArray(appointmentsBody) ? appointmentsBody.error : undefined;
@@ -135,6 +165,7 @@ export default function StaffAppointmentsPage() {
       setDentists(dentistsBody);
       setServices(servicesBody);
       setPatients(Array.isArray(patientsBody) ? patientsBody : []);
+      setStaffBranchId(typeof profileBody.branchId === "string" ? profileBody.branchId : "");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load data.";
       toast.error(message);
@@ -143,26 +174,76 @@ export default function StaffAppointmentsPage() {
     }
   }
 
+  async function fetchSlots() {
+    if (!createForm.dentistId || !createForm.serviceId || !createForm.date || !staffBranchId) {
+      setSlots([]);
+      return;
+    }
+
+    setSlotsLoading(true);
+    try {
+      const response = await fetch(
+        `/api/appointments/slots?dentistId=${encodeURIComponent(createForm.dentistId)}&branchId=${encodeURIComponent(staffBranchId)}&serviceId=${encodeURIComponent(createForm.serviceId)}&date=${encodeURIComponent(createForm.date)}`,
+      );
+      const data = await response.json();
+
+      const nextSlots = Array.isArray(data)
+        ? data
+            .map((entry) => {
+              if (typeof entry === "string") {
+                return { slot: entry, status: "available" as const };
+              }
+
+              const rawSlot = typeof entry?.slot === "string" ? entry.slot : "";
+              const rawStatus =
+                entry?.status === "available" ||
+                entry?.status === "booked" ||
+                entry?.status === "overlap" ||
+                entry?.status === "unavailable"
+                  ? entry.status
+                  : null;
+
+              if (!rawSlot || !rawStatus) {
+                return null;
+              }
+
+              return { slot: rawSlot, status: rawStatus };
+            })
+            .filter((slot): slot is SlotOption => Boolean(slot))
+        : [];
+
+      setSlots(nextSlots);
+      setCreateForm((prev) => ({ ...prev, selectedSlot: "" }));
+    } catch (error) {
+      console.error("Failed to fetch slots:", error);
+      setSlots([]);
+    } finally {
+      setSlotsLoading(false);
+    }
+  }
+
   async function handleCreateWalkIn() {
-    if (!createForm.patientId || !createForm.dentistId || !createForm.serviceId || !createForm.date || !createForm.time) {
+    if (!createForm.patientId || !createForm.dentistId || !createForm.serviceId || !createForm.date || !createForm.selectedSlot) {
       toast.error("Please fill in all required fields");
+      return;
+    }
+
+    if (!staffBranchId) {
+      toast.error("Unable to resolve assigned branch for this staff account.");
       return;
     }
 
     setIsCreating(true);
     try {
-      const appointmentDateTime = `${createForm.date}T${createForm.time}`;
-      // Need to get session/branchId  - for now use window or pass via props
-      // This will be filled in by server action or from context
       const response = await fetch("/api/appointments/walkin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           patientId: createForm.patientId,
-          branchId: "placeholder", // Will be replaced by server session
+          branchId: staffBranchId,
           dentistId: createForm.dentistId,
           serviceId: createForm.serviceId,
-          date: appointmentDateTime,
+          date: createForm.selectedSlot,
           notes: createForm.notes.trim(),
         }),
       });
@@ -178,10 +259,11 @@ export default function StaffAppointmentsPage() {
         patientId: "",
         dentistId: "",
         serviceId: "",
-        date: "",
-        time: "09:00",
+        date: getTodayIso(),
+        selectedSlot: "",
         notes: "",
       });
+      setSlots([]);
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create appointment");
@@ -292,7 +374,7 @@ export default function StaffAppointmentsPage() {
     setIsOnsitePaymentSaving(true);
     try {
       const parsedDiscountValue = Number(onsiteDiscountValue);
-      const discountPayload =
+      const onsiteBillingDiscount =
         onsiteDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
           ? null
           : {
@@ -301,22 +383,13 @@ export default function StaffAppointmentsPage() {
               reason: onsiteDiscountReason.trim(),
             };
 
-      const discountResponse = await fetch(`/api/appointments/${onsitePaymentRow.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ billingDiscount: discountPayload }),
-      });
-      const discountBody = (await discountResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!discountResponse.ok || !discountBody.ok) {
-        throw new Error(discountBody.error ?? "Failed to update billing discount.");
-      }
-
       const response = await fetch(`/api/appointments/${onsitePaymentRow.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           settleOnsitePayment: true,
           onsitePaymentNote: onsitePaymentNote.trim(),
+          onsiteBillingDiscount,
         }),
       });
 
@@ -428,14 +501,14 @@ export default function StaffAppointmentsPage() {
                   Walk-In
                 </Button>
               </DialogTrigger>
-              <DialogContent className="max-w-md">
+              <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
                 <DialogHeader>
                   <DialogTitle>Create Walk-In Appointment</DialogTitle>
                   <DialogDescription>Add a new appointment for a walk-in patient.</DialogDescription>
                 </DialogHeader>
 
-                <div className="space-y-4">
-                  <div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="md:col-span-2">
                     <label className="text-sm font-medium text-slate-700">Patient *</label>
                     <ComboBox
                       options={patients.map((p) => ({ value: p.id, label: formatPatientOptionLabel(p) }))}
@@ -455,7 +528,7 @@ export default function StaffAppointmentsPage() {
                       <option value="">Select service</option>
                       {services.map((service) => (
                         <option key={service.id} value={service.id}>
-                          {service.name}
+                          {service.name} - {formatPhpAmount(Number(service.price ?? 0))} ({service.durationMinutes}min)
                         </option>
                       ))}
                     </select>
@@ -477,28 +550,81 @@ export default function StaffAppointmentsPage() {
                     </select>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-sm font-medium text-slate-700">Date *</label>
-                      <input
-                        type="date"
-                        value={createForm.date}
-                        onChange={(e) => setCreateForm({ ...createForm, date: e.target.value })}
-                        className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-sm font-medium text-slate-700">Time *</label>
-                      <input
-                        type="time"
-                        value={createForm.time}
-                        onChange={(e) => setCreateForm({ ...createForm, time: e.target.value })}
-                        className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
-                      />
-                    </div>
+                  <div>
+                    <label className="text-sm font-medium text-slate-700">Date *</label>
+                    <input
+                      type="date"
+                      min={getTodayIso()}
+                      value={createForm.date}
+                      onChange={(e) => {
+                        setCreateForm({ ...createForm, date: e.target.value, selectedSlot: "" });
+                        setSlots([]);
+                      }}
+                      className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    />
                   </div>
 
                   <div>
+                    <label className="text-sm font-medium text-slate-700">Time *</label>
+                    <button
+                      type="button"
+                      onClick={() => void fetchSlots()}
+                      disabled={!createForm.dentistId || !createForm.serviceId || !createForm.date || !staffBranchId}
+                      className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm hover:border-slate-300 hover:bg-slate-50 disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      {createForm.date ? "Load Available Times" : "Select date first"}
+                    </button>
+                  </div>
+
+                  {slots.length > 0 ? (
+                    <div className="md:col-span-2">
+                      <p className="mb-2 text-sm font-medium text-slate-700">Available Slots (30-min intervals)</p>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {slots.map((slot) => {
+                          const isSelected = createForm.selectedSlot === slot.slot;
+                          const isDisabled = slot.status !== "available";
+                          const occupiedBySelected =
+                            createForm.serviceId && createForm.selectedSlot
+                              ? getOccupiedSlots(
+                                  createForm.selectedSlot,
+                                  services.find((service) => service.id === createForm.serviceId)?.durationMinutes ?? 30,
+                                ).has(slot.slot)
+                              : false;
+                          const isPartOfSelection = occupiedBySelected && isSelected !== true;
+
+                          const buttonClass = isSelected
+                            ? "border-[#1a73e8] bg-[#1a73e8] text-white shadow-[0_0_0_2px_rgba(26,115,232,0.18)]"
+                            : isPartOfSelection
+                              ? "border-[#9fc0e8] bg-[#e8f1ff] text-[#1a5fbf]"
+                              : slot.status === "booked"
+                                ? "cursor-not-allowed border-red-200 bg-red-100 text-red-700"
+                                : slot.status === "available"
+                                  ? "border-[#cfe0f5] bg-white text-[#1f3d63] hover:-translate-y-[1px] hover:border-[#9fc0e8] hover:bg-[#f4f9ff]"
+                                  : "cursor-not-allowed border-slate-300 bg-slate-300/60 text-slate-600 opacity-70";
+
+                          return (
+                            <button
+                              key={slot.slot}
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={() => setCreateForm({ ...createForm, selectedSlot: slot.slot })}
+                              className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${buttonClass}`}
+                            >
+                              {toDisplaySlot(slot.slot)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {slotsLoading ? (
+                    <div className="md:col-span-2 text-center">
+                      <p className="text-sm text-slate-500">Loading available slots...</p>
+                    </div>
+                  ) : null}
+
+                  <div className="md:col-span-2">
                     <label className="text-sm font-medium text-slate-700">Notes</label>
                     <textarea
                       value={createForm.notes}
@@ -673,9 +799,8 @@ export default function StaffAppointmentsPage() {
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
                       {Number(row.outstanding_amount ?? 0) > 0 ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
+                        <button
+                          type="button"
                           onClick={() => {
                             setOnsitePaymentRow(row);
                             setOnsitePaymentNote("");
@@ -684,16 +809,22 @@ export default function StaffAppointmentsPage() {
                             setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
                             setOnsiteDiscountReason(String(row.discount_reason ?? ""));
                           }}
-                          className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                          className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50"
+                          title="Settle onsite payment"
+                          aria-label="Settle onsite payment"
                         >
-                          <HandCoins className="mr-1 h-4 w-4" />
-                          Settle Onsite
-                        </Button>
+                          <HandCoins className="h-4 w-4" />
+                        </button>
                       ) : null}
-                      <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
-                        <Pencil className="mr-1 h-4 w-4" />
-                        Edit
-                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(row)}
+                        className="rounded p-1.5 text-slate-600 hover:bg-slate-100"
+                        title="Edit appointment"
+                        aria-label="Edit appointment"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
                     </div>
                   </td>
                 </tr>

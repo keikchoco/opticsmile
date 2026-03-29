@@ -87,7 +87,7 @@ export async function GET(req: Request) {
   const db = await getDb();
   const rows = await db
     .collection("payments")
-    .find({}, { projection: { _id: 1, amount: 1, status: 1, created_at: 1 } })
+    .find({ provider: { $ne: "discount" } }, { projection: { _id: 1, amount: 1, status: 1, created_at: 1 } })
     .sort({ _id: -1 })
     .limit(5000)
     .toArray();

@@ -445,7 +445,11 @@ export async function servicesForBranch(branchId: string) {
   const rows = await db
     .collection("services")
     .find(
-      { branch_id: branchObjectId, deleted_at: { $exists: false }, permanently_deleted: { $ne: true } },
+      {
+        branch_id: { $in: [branchObjectId, branchId] },
+        deleted_at: { $exists: false },
+        permanently_deleted: { $ne: true },
+      },
       { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1 } },
     )
     .sort({ name: 1 })
@@ -503,7 +507,7 @@ export async function createServiceForBranch(input: {
   }
 
   const duplicate = await db.collection("services").findOne({
-    branch_id: branchObjectId,
+    branch_id: { $in: [branchObjectId, input.branchId] },
     deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
@@ -560,7 +564,7 @@ export async function updateServiceForBranch(
 
   const duplicate = await db.collection("services").findOne({
     _id: { $ne: serviceObjectId },
-    branch_id: branchObjectId,
+    branch_id: { $in: [branchObjectId, input.branchId] },
     deleted_at: { $exists: false },
     name: { $regex: `^${escapeRegExp(trimmedName)}$`, $options: "i" },
   });
@@ -572,7 +576,7 @@ export async function updateServiceForBranch(
   const result = await db.collection("services").updateOne(
     {
       _id: serviceObjectId,
-      branch_id: branchObjectId,
+      branch_id: { $in: [branchObjectId, input.branchId] },
       deleted_at: { $exists: false },
     },
     {
@@ -608,7 +612,7 @@ export async function deleteServiceForBranch(serviceId: string, branchId: string
   const result = await db.collection("services").updateOne(
     {
       _id: serviceObjectId,
-      branch_id: branchObjectId,
+      branch_id: { $in: [branchObjectId, branchId] },
       deleted_at: { $exists: false },
     },
     {
@@ -671,7 +675,10 @@ export async function usersForBranch(branchId: string) {
 
   const rows = await db
     .collection("users")
-    .find({ branch_id: branchObjectId }, { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1 } })
+    .find(
+      { branch_id: { $in: [branchObjectId, branchId] } },
+      { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1 } },
+    )
     .sort({ name: 1 })
     .toArray();
 
@@ -705,28 +712,15 @@ export async function patientsForBranch(branchId: string) {
   }
 
   const rows = await db
-    .collection("appointments")
-    .aggregate([
-      { $match: { branch_id: branchObjectId, permanently_deleted: { $ne: true } } },
+    .collection("users")
+    .find(
       {
-        $lookup: {
-          from: "users",
-          localField: "patient_id",
-          foreignField: "_id",
-          as: "patient_user",
-        },
+        role: "patient",
+        branch_id: { $in: [branchObjectId, branchId] },
       },
-      { $unwind: "$patient_user" },
-      {
-        $group: {
-          _id: "$patient_user._id",
-          name: { $first: "$patient_user.name" },
-          email: { $first: "$patient_user.email" },
-          phone: { $first: "$patient_user.phone" },
-        },
-      },
-      { $sort: { name: 1 } },
-    ])
+      { projection: { name: 1, email: 1, phone: 1 } },
+    )
+    .sort({ name: 1 })
     .toArray();
 
   return rows.map((row) => ({
@@ -1441,7 +1435,11 @@ export async function updateAppointmentPaymentStatus(
 
 export async function settleAppointmentOutstandingOnsite(
   id: string,
-  input?: { receivedBy?: string; note?: string },
+  input?: {
+    receivedBy?: string;
+    note?: string;
+    discount?: { type: "percent" | "flat" | null; value: number; reason: string } | null;
+  },
 ) {
   const db = await getDb();
   const appointmentId = asObjectId(id);
@@ -1497,12 +1495,28 @@ export async function settleAppointmentOutstandingOnsite(
     }>,
   );
 
+  const incomingDiscount = (() => {
+    const value = input?.discount;
+    if (!value || !value.type) {
+      return null;
+    }
+    const normalizedValue = Math.max(0, toNumber(value.value));
+    if (normalizedValue <= 0) {
+      return null;
+    }
+    return {
+      type: value.type,
+      value: normalizedValue,
+      reason: String(value.reason ?? "").trim(),
+    };
+  })();
+
   const pricing = resolveAppointmentPricing({
     servicePrice: toNumber(service?.price),
-    discountType: activeDiscount?.type,
-    discountValue: activeDiscount?.value,
-    discountAmount: activeDiscount?.amount,
-    discountReason: activeDiscount?.reason,
+    discountType: incomingDiscount?.type ?? activeDiscount?.type,
+    discountValue: incomingDiscount?.value ?? activeDiscount?.value,
+    discountAmount: incomingDiscount ? undefined : activeDiscount?.amount,
+    discountReason: incomingDiscount?.reason ?? activeDiscount?.reason,
   });
 
   const paidAmount = paymentRows.reduce((sum, row) => {
@@ -1553,14 +1567,27 @@ export async function settleAppointmentOutstandingOnsite(
     paymentDoc.received_by = ObjectId.isValid(receivedBy) ? new ObjectId(receivedBy) : receivedBy;
   }
 
-  if (activeDiscount && pricing.discountAmount > 0) {
-    paymentDoc.discount_type = pricing.discountType as "percent" | "flat";
+  if (pricing.discountType && pricing.discountAmount > 0) {
+    paymentDoc.discount_type = pricing.discountType;
     paymentDoc.discount_value = pricing.discountValue;
     paymentDoc.discount_reason = pricing.discountReason;
     paymentDoc.discount_amount = pricing.discountAmount;
   }
 
+  // Keep discount as part of the payment record itself and remove standalone marker entries.
+  await db.collection("payments").deleteMany({ appointment_id: appointmentId, provider: "discount" });
+
   const created = await db.collection("payments").insertOne(paymentDoc);
+  await db.collection("appointments").updateOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    {
+      $set: {
+        status: "completed",
+        payment_status_override: "paid",
+      },
+    },
+  );
+
   return {
     ok: true as const,
     paymentId: created.insertedId.toHexString(),

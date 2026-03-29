@@ -443,7 +443,7 @@ export default function AdminAppointmentsManager() {
     setIsOnsitePaymentSaving(true);
     try {
       const parsedDiscountValue = Number(onsiteDiscountValue);
-      const discountPayload =
+      const onsiteBillingDiscount =
         onsiteDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
           ? null
           : {
@@ -452,22 +452,13 @@ export default function AdminAppointmentsManager() {
               reason: onsiteDiscountReason.trim(),
             };
 
-      const discountResponse = await fetch(`/api/appointments/${onsitePaymentAppointment.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ billingDiscount: discountPayload }),
-      });
-      const discountData = (await discountResponse.json().catch(() => ({}))) as { error?: string };
-      if (!discountResponse.ok) {
-        throw new Error(discountData.error || "Failed to update billing discount");
-      }
-
       const response = await fetch(`/api/appointments/${onsitePaymentAppointment.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           settleOnsitePayment: true,
           onsitePaymentNote: onsitePaymentNote.trim(),
+          onsiteBillingDiscount,
         }),
       });
 

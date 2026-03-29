@@ -1,5 +1,7 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import RevenueRecentPaymentsTable from "@/components/dashboard/RevenueRecentPaymentsTable";
+import { ObjectId } from "mongodb";
 import Link from "next/link";
 
 type SearchParams = {
@@ -14,6 +16,17 @@ type PaymentRow = {
   amount: number;
   status: string;
   createdAt: Date;
+  paidAt: Date | null;
+  patientName: string | null;
+  appointmentDate: string | null;
+  bookedForName: string | null;
+  provider: string;
+  providerReference: string;
+  note: string;
+  discountType: "percent" | "flat" | null;
+  discountValue: number;
+  discountAmount: number;
+  discountReason: string;
 };
 
 function formatCurrency(value: number) {
@@ -156,19 +169,140 @@ export default async function AdminRevenueReportPage({
   const db = await getDb();
   const rows = await db
     .collection("payments")
-    .find({}, { projection: { _id: 1, amount: 1, status: 1, created_at: 1 } })
+    .find(
+      { provider: { $ne: "discount" } },
+      {
+        projection: {
+          _id: 1,
+          amount: 1,
+          status: 1,
+          created_at: 1,
+          paid_at: 1,
+          provider: 1,
+          provider_reference: 1,
+          note: 1,
+          patient_id: 1,
+          appointment_id: 1,
+          discount_type: 1,
+          discount_value: 1,
+          discount_amount: 1,
+          discount_reason: 1,
+        },
+      },
+    )
     .sort({ _id: -1 })
     .limit(1200)
     .toArray();
 
+  const appointmentObjectIds = new Set<string>();
+  const patientObjectIds = new Set<string>();
+
+  for (const row of rows) {
+    const typedRow = row as {
+      appointment_id?: unknown;
+      patient_id?: unknown;
+    };
+    if (typedRow.appointment_id instanceof ObjectId) {
+      appointmentObjectIds.add(typedRow.appointment_id.toHexString());
+    }
+    if (typedRow.patient_id instanceof ObjectId) {
+      patientObjectIds.add(typedRow.patient_id.toHexString());
+    }
+  }
+
+  const appointmentRows = appointmentObjectIds.size
+    ? await db
+        .collection("appointments")
+        .find(
+          { _id: { $in: Array.from(appointmentObjectIds, (id) => new ObjectId(id)) } },
+          { projection: { _id: 1, appointment_date: 1, booking_for_name: 1, patient_id: 1 } },
+        )
+        .toArray()
+    : [];
+
+  for (const row of appointmentRows) {
+    const typedRow = row as { patient_id?: unknown };
+    if (typedRow.patient_id instanceof ObjectId) {
+      patientObjectIds.add(typedRow.patient_id.toHexString());
+    }
+  }
+
+  const patientRows = patientObjectIds.size
+    ? await db
+        .collection("users")
+        .find(
+          { _id: { $in: Array.from(patientObjectIds, (id) => new ObjectId(id)) } },
+          { projection: { _id: 1, name: 1 } },
+        )
+        .toArray()
+    : [];
+
+  const patientNameById = new Map<string, string>();
+  for (const row of patientRows) {
+    const typedRow = row as { _id: ObjectId; name?: unknown };
+    patientNameById.set(typedRow._id.toHexString(), String(typedRow.name ?? ""));
+  }
+
+  const appointmentById = new Map<string, { appointmentDate: string; bookedForName: string; patientId: string | null }>();
+  for (const row of appointmentRows) {
+    const typedRow = row as {
+      _id: ObjectId;
+      appointment_date?: unknown;
+      booking_for_name?: unknown;
+      patient_id?: unknown;
+    };
+    appointmentById.set(typedRow._id.toHexString(), {
+      appointmentDate: String(typedRow.appointment_date ?? ""),
+      bookedForName: String(typedRow.booking_for_name ?? ""),
+      patientId: typedRow.patient_id instanceof ObjectId ? typedRow.patient_id.toHexString() : null,
+    });
+  }
+
   const allPayments: PaymentRow[] = rows.map((row) => {
-    const id = row._id.toHexString();
-    const createdAt = toDate(row.created_at, id);
+    const typedRow = row as {
+      _id: ObjectId;
+      amount?: unknown;
+      status?: unknown;
+      created_at?: unknown;
+      paid_at?: unknown;
+      provider?: unknown;
+      provider_reference?: unknown;
+      note?: unknown;
+      patient_id?: unknown;
+      appointment_id?: unknown;
+      discount_type?: unknown;
+      discount_value?: unknown;
+      discount_amount?: unknown;
+      discount_reason?: unknown;
+    };
+
+    const id = typedRow._id.toHexString();
+    const createdAt = toDate(typedRow.created_at, id);
+    const paidAt = typedRow.paid_at ? toDate(typedRow.paid_at, id) : null;
+    const appointmentId = typedRow.appointment_id instanceof ObjectId ? typedRow.appointment_id.toHexString() : null;
+    const appointment = appointmentId ? appointmentById.get(appointmentId) ?? null : null;
+    const patientId = typedRow.patient_id instanceof ObjectId
+      ? typedRow.patient_id.toHexString()
+      : appointment?.patientId ?? null;
+    const discountType =
+      typedRow.discount_type === "percent" || typedRow.discount_type === "flat" ? typedRow.discount_type : null;
+
     return {
       id,
-      amount: Number(row.amount ?? 0),
-      status: String(row.status ?? "unknown"),
+      amount: Number(typedRow.amount ?? 0),
+      status: String(typedRow.status ?? "unknown"),
       createdAt,
+      paidAt,
+      patientName: patientId ? patientNameById.get(patientId) ?? null : null,
+      appointmentDate: appointment?.appointmentDate || null,
+      bookedForName: appointment?.bookedForName || null,
+      provider: String(typedRow.provider ?? "unknown").toLowerCase(),
+      providerReference: String(typedRow.provider_reference ?? ""),
+      note: String(typedRow.note ?? ""),
+      discountType,
+      discountValue: Number(typedRow.discount_value ?? 0),
+      discountAmount: Number(typedRow.discount_amount ?? 0),
+      discountReason: String(typedRow.discount_reason ?? ""),
     };
   });
 
@@ -206,6 +340,11 @@ export default async function AdminRevenueReportPage({
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
   const pagedPayments = payments.slice(startIndex, startIndex + pageSize);
+  const tablePayments = pagedPayments.map((payment) => ({
+    ...payment,
+    createdAt: payment.createdAt.toISOString(),
+    paidAt: payment.paidAt ? payment.paidAt.toISOString() : null,
+  }));
 
   return (
     <div className="space-y-6">
@@ -324,45 +463,7 @@ export default async function AdminRevenueReportPage({
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-xl font-semibold text-[#152a49]">Recent Payments</h2>
-
-        <div className="space-y-3 md:hidden">
-          {pagedPayments.map((payment) => (
-            <article key={payment.id} className="rounded-xl border border-[#edf2fa] bg-[#fbfdff] p-4">
-              <p className="text-base font-semibold text-[#0f2544]">{formatCurrency(payment.amount)}</p>
-              <p className="mt-1 text-sm text-[#5f7390]">Status: {payment.status}</p>
-              <p className="mt-1 text-sm text-[#5f7390]">{payment.createdAt.toLocaleDateString()}</p>
-            </article>
-          ))}
-          {pagedPayments.length === 0 ? <p className="text-sm text-[#6f84a0]">No payments in this range.</p> : null}
-        </div>
-
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[#edf2fa] text-[#7b90ab]">
-              <tr>
-                <th className="px-3 py-2 font-medium">Amount</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pagedPayments.map((payment) => (
-                <tr key={payment.id} className="border-b border-[#f1f5fb]">
-                  <td className="px-3 py-3 font-medium text-[#0f2544]">{formatCurrency(payment.amount)}</td>
-                  <td className="px-3 py-3 text-[#445a75]">{payment.status}</td>
-                  <td className="px-3 py-3 text-[#445a75]">{payment.createdAt.toLocaleDateString()}</td>
-                </tr>
-              ))}
-              {pagedPayments.length === 0 ? (
-                <tr>
-                  <td className="px-3 py-4 text-[#6f84a0]" colSpan={3}>
-                    No payments in this range.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+        <RevenueRecentPaymentsTable payments={tablePayments} />
 
         <div className="mt-4 flex items-center justify-between border-t border-[#edf2fa] pt-4 text-sm text-[#5f7390]">
           <p>

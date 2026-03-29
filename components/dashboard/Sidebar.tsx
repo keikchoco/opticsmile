@@ -72,6 +72,11 @@ const navByRole: Record<Role, NavItem[]> = {
       icon: ClipboardList,
     },
     { href: "/dashboard/staff/patients", label: "Patients", icon: Users },
+    {
+      href: "/dashboard/staff/reports/revenue",
+      label: "Revenue",
+      icon: FileBarChart2,
+    },
   ],
   admin: [
     { href: "/dashboard/admin", label: "Dashboard", icon: LayoutDashboard },

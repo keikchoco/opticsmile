@@ -111,12 +111,17 @@ export default function AdminServicesManager({ branches }: Props) {
   }, []);
 
   useEffect(() => {
+    if (!selectedBranchId && branches.length === 1) {
+      setSelectedBranchId(branches[0].id);
+      return;
+    }
+
     if (!selectedBranchId) {
       setServices([]);
       return;
     }
     void loadServices(selectedBranchId);
-  }, [loadServices, selectedBranchId]);
+  }, [branches, loadServices, selectedBranchId]);
 
   const selectBranch = (branchId: string) => {
     setSelectedBranchId(branchId);
