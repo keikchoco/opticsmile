@@ -256,6 +256,14 @@ export default function LoginPage() {
                     );
                   }}
                 </Field>
+                <div className="mt-2 text-right">
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-medium text-[#0089ED] hover:underline md:text-sm"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
               </div>
 
               <button
