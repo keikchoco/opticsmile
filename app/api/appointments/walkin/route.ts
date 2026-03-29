@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { ObjectId } from "mongodb";
 import { getSession } from "@/lib/auth";
+import { getDb } from "@/lib/db";
 import { createAppointment } from "@/lib/queries";
 
 export async function POST(req: Request) {
@@ -23,8 +25,12 @@ export async function POST(req: Request) {
     );
   }
 
-  if (!patientId && !patientName) {
-    return NextResponse.json({ error: "Either patientId or patientName is required." }, { status: 400 });
+  if (!patientId) {
+    return NextResponse.json({ error: "patientId is required for walk-in appointments." }, { status: 400 });
+  }
+
+  if (!ObjectId.isValid(patientId)) {
+    return NextResponse.json({ error: "Invalid patientId." }, { status: 400 });
   }
 
   if (session.role === "staff") {
@@ -37,16 +43,30 @@ export async function POST(req: Request) {
   }
 
   try {
-    const appointmentPatientId = patientId || "walkin";
+    const db = await getDb();
+    const patient = await db.collection("users").findOne(
+      { _id: new ObjectId(patientId) },
+      { projection: { name: 1, email: 1, role: 1 } },
+    );
+
+    if (!patient) {
+      return NextResponse.json({ error: "Patient account not found." }, { status: 404 });
+    }
+
+    const resolvedPatientName = patientName || String(patient.name ?? "").trim();
+    if (!resolvedPatientName) {
+      return NextResponse.json({ error: "Patient name is required." }, { status: 400 });
+    }
+
     const id = await createAppointment({
-      patientId: appointmentPatientId,
+      patientId,
       dentistId,
       branchId,
       serviceId,
       date,
       patientDetails: {
-        name: patientName,
-        relationship: patientId ? "self" : "walkin",
+        name: resolvedPatientName,
+        relationship: "self",
         notes: String(body?.notes ?? "").trim(),
       },
     });

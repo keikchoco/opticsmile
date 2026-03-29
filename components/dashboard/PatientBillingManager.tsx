@@ -8,6 +8,11 @@ type PaymentRow = {
   appointment_date: string;
   booked_for_name: string;
   service_name: string;
+  provider?: string;
+  discount_type?: string | null;
+  discount_value?: number;
+  discount_reason?: string;
+  discount_amount?: number;
   amount: number;
   status: string;
 };
@@ -18,6 +23,11 @@ type PayableAppointment = {
   status: string;
   service_name: string;
   service_price: number;
+  original_service_price?: number;
+  discount_type?: "percent" | "flat" | null;
+  discount_value?: number;
+  discount_amount?: number;
+  discount_reason?: string;
   downpaymentPercentage: number;
   paid_amount: number;
   outstanding_amount: number;
@@ -69,7 +79,6 @@ export function PatientBillingManager({
     }
     return payableAppointments[0]?.id ?? "";
   });
-  const [paymentOption, setPaymentOption] = useState<"downpayment" | "full">("downpayment");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,7 +102,6 @@ export function PatientBillingManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           appointmentId: selectedAppointmentId,
-          paymentOption,
         }),
       });
 
@@ -171,7 +179,21 @@ export function PatientBillingManager({
                       <TableCell className="font-medium text-slate-900">
                         {formatAppointmentDate(item.appointment_date)}
                       </TableCell>
-                      <TableCell className="text-slate-700">{item.service_name}</TableCell>
+                      <TableCell className="text-slate-700">
+                        <div className="space-y-1">
+                          <p>{item.service_name}</p>
+                          {Number(item.discount_amount ?? 0) > 0 ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                                Discount Applied
+                              </span>
+                              {item.discount_reason ? (
+                                <span className="text-xs text-slate-500">{item.discount_reason}</span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </TableCell>
                       <TableCell className="text-right text-slate-700">
                         {formatCurrency(item.service_price)}
                       </TableCell>
@@ -210,44 +232,25 @@ export function PatientBillingManager({
               <div className="border-t border-[#e7eef8] p-5 space-y-3">
                 <div className="rounded-lg border border-[#e4edf8] bg-[#f8fbff] p-3 text-sm text-[#4d6686]">
                   <p>Service: <span className="font-medium text-[#123e70]">{selectedAppointment.service_name}</span></p>
+                  {Number(selectedAppointment.discount_amount ?? 0) > 0 ? (
+                    <>
+                      <p>Original Price: <span className="font-medium text-[#123e70]">{formatCurrency(Number(selectedAppointment.original_service_price ?? selectedAppointment.service_price))}</span></p>
+                      <p>
+                        Discount: <span className="font-medium text-[#123e70]">-{formatCurrency(Number(selectedAppointment.discount_amount ?? 0))}</span>
+                        {selectedAppointment.discount_reason ? (
+                          <span className="text-slate-600"> ({selectedAppointment.discount_reason})</span>
+                        ) : null}
+                      </p>
+                    </>
+                  ) : null}
                   <p>Downpayment Required: <span className="font-medium text-[#123e70]">{selectedAppointment.downpaymentPercentage}% ({formatCurrency(selectedAppointment.required_downpayment)})</span></p>
                   <p>Paid: {formatCurrency(selectedAppointment.paid_amount)}</p>
                   <p>Still Due: <span className="font-medium text-[#123e70]">{formatCurrency(selectedAppointment.amount_still_due)}</span></p>
                 </div>
 
-                <fieldset className="space-y-2">
-                  <legend className="text-xs font-medium uppercase tracking-[0.12em] text-[#5a7ba2]">Payment Option</legend>
-                  <div className="flex gap-4">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="payment-option"
-                        value="downpayment"
-                        checked={paymentOption === "downpayment"}
-                        onChange={() => setPaymentOption("downpayment")}
-                        className="h-4 w-4 rounded border-slate-300"
-                      />
-                      <span className="text-sm text-slate-700">
-                        Downpayment ({selectedAppointment.downpaymentPercentage}%)
-                        <span className="block text-xs font-semibold text-[#123e70]">{formatCurrency(selectedAppointment.required_downpayment)}</span>
-                      </span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="payment-option"
-                        value="full"
-                        checked={paymentOption === "full"}
-                        onChange={() => setPaymentOption("full")}
-                        className="h-4 w-4 rounded border-slate-300"
-                      />
-                      <span className="text-sm text-slate-700">
-                        Full Amount
-                        <span className="block text-xs font-semibold text-[#123e70]">{formatCurrency(selectedAppointment.service_price)}</span>
-                      </span>
-                    </label>
-                  </div>
-                </fieldset>
+                <div className="rounded-md border border-[#dbe8f8] bg-[#f4f9ff] px-3 py-2 text-sm text-[#35608f]">
+                  Payment method: Downpayment only ({selectedAppointment.downpaymentPercentage}%)
+                </div>
 
                 <button
                   type="button"
@@ -278,6 +281,8 @@ export function PatientBillingManager({
                 <TableHead>Date</TableHead>
                 <TableHead>Service</TableHead>
                 <TableHead>Booked For</TableHead>
+                <TableHead>Provider</TableHead>
+                <TableHead>Discount</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
@@ -293,6 +298,32 @@ export function PatientBillingManager({
                   </TableCell>
                   <TableCell className="text-slate-700">
                     {payment.booked_for_name || "Self"}
+                  </TableCell>
+                  <TableCell>
+                    <span className={`inline-block rounded-full px-2 py-1 text-xs font-medium capitalize ${
+                      payment.provider?.toLowerCase() === "onsite"
+                        ? "bg-blue-100 text-blue-700"
+                        : payment.provider?.toLowerCase() === "maya"
+                          ? "bg-violet-100 text-violet-700"
+                          : "bg-slate-100 text-slate-700"
+                    }`}>
+                      {payment.provider || "unknown"}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-slate-700">
+                    {Number(payment.discount_amount ?? 0) > 0 ? (
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                          Discount Applied
+                        </span>
+                        <p className="text-xs text-slate-600">
+                          -{formatCurrency(Number(payment.discount_amount ?? 0))}
+                          {payment.discount_reason ? ` (${payment.discount_reason})` : ""}
+                        </p>
+                      </div>
+                    ) : (
+                      "-"
+                    )}
                   </TableCell>
                   <TableCell className="text-right font-medium text-slate-900">
                     {formatCurrency(Number(payment.amount))}

@@ -42,6 +42,109 @@ function toNumber(value: unknown) {
   return Number(value ?? 0);
 }
 
+function resolveAppointmentPricing(input: {
+  servicePrice: number;
+  discountType?: unknown;
+  discountValue?: unknown;
+  discountAmount?: unknown;
+  discountReason?: unknown;
+}) {
+  const servicePrice = Math.max(0, toNumber(input.servicePrice));
+  const parsedType = input.discountType === "percent" || input.discountType === "flat"
+    ? input.discountType
+    : null;
+  const parsedValue = toNumber(input.discountValue);
+  const normalizedValue = Number.isFinite(parsedValue) && parsedValue > 0 ? parsedValue : 0;
+  const storedAmount = toNumber(input.discountAmount);
+
+  let discountType: "percent" | "flat" | null = parsedType;
+  let discountValue = normalizedValue;
+  let discountAmount = 0;
+
+  if (storedAmount > 0) {
+    discountAmount = Math.min(servicePrice, storedAmount);
+    if (!discountType) {
+      discountType = "flat";
+      discountValue = discountAmount;
+    }
+  } else if (discountType === "percent") {
+    discountValue = Math.min(100, discountValue);
+    discountAmount = servicePrice * (discountValue / 100);
+  } else if (discountType === "flat") {
+    discountAmount = Math.min(servicePrice, discountValue);
+    discountValue = discountAmount;
+  }
+
+  if (!discountType || discountValue <= 0 || discountAmount <= 0) {
+    return {
+      servicePrice,
+      effectiveServicePrice: servicePrice,
+      discountType: null,
+      discountValue: 0,
+      discountAmount: 0,
+      discountReason: "",
+    };
+  }
+
+  const roundedDiscountAmount = Number(discountAmount.toFixed(2));
+  const effectiveServicePrice = Number(Math.max(0, servicePrice - roundedDiscountAmount).toFixed(2));
+
+  return {
+    servicePrice,
+    effectiveServicePrice,
+    discountType,
+    discountValue: Number(discountValue.toFixed(2)),
+    discountAmount: roundedDiscountAmount,
+    discountReason: String(input.discountReason ?? "").trim(),
+  };
+}
+
+function resolveActiveDiscountFromPayments(
+  paymentDocs: Array<{
+    discount_type?: unknown;
+    discount_value?: unknown;
+    discount_amount?: unknown;
+    discount_reason?: unknown;
+    provider?: unknown;
+    created_at?: unknown;
+    updated_at?: unknown;
+  }> | undefined,
+) {
+  if (!paymentDocs || paymentDocs.length === 0) {
+    return null;
+  }
+
+  const scored = paymentDocs
+    .map((doc, index) => {
+      const type = doc.discount_type === "percent" || doc.discount_type === "flat" ? doc.discount_type : null;
+      const discountValue = toNumber(doc.discount_value);
+      const discountAmount = toNumber(doc.discount_amount);
+      if (!type || (discountValue <= 0 && discountAmount <= 0)) {
+        return null;
+      }
+
+      const updatedAt = String(doc.updated_at ?? "").trim();
+      const createdAt = String(doc.created_at ?? "").trim();
+      const timestamp = Date.parse(updatedAt || createdAt);
+
+      return {
+        type,
+        value: discountValue,
+        amount: discountAmount,
+        reason: String(doc.discount_reason ?? "").trim(),
+        score: Number.isNaN(timestamp) ? index : timestamp,
+      };
+    })
+    .filter((entry): entry is { type: "percent" | "flat"; value: number; amount: number; reason: string; score: number } => Boolean(entry));
+
+  if (scored.length === 0) {
+    return null;
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0];
+}
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -919,20 +1022,38 @@ export async function appointmentsForPatient(patientId: string) {
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
       service_doc?: Array<{ name?: string; price?: number }>;
-      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_docs?: Array<{
+        amount?: number;
+        status?: string;
+        provider?: string;
+        discount_type?: string;
+        discount_value?: number;
+        discount_reason?: string;
+        discount_amount?: number;
+        created_at?: string;
+        updated_at?: string;
+      }>;
       payment_status_override?: string;
     };
 
-    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const activeDiscount = resolveActiveDiscountFromPayments(appointment.payment_docs);
+
+    const pricing = resolveAppointmentPricing({
+      servicePrice: toNumber(appointment.service_doc?.[0]?.price),
+      discountType: activeDiscount?.type,
+      discountValue: activeDiscount?.value,
+      discountAmount: activeDiscount?.amount,
+      discountReason: activeDiscount?.reason,
+    });
     const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
       const status = String(row.status ?? "").toLowerCase();
       const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
       return isPaidStatus ? sum + toNumber(row.amount) : sum;
     }, 0);
-    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+    const outstandingAmount = Math.max(0, Number((pricing.effectiveServicePrice - paidAmount).toFixed(2)));
 
     const derivedPaymentStatus = (() => {
-      if (outstandingAmount <= 0 && servicePrice > 0) {
+      if (outstandingAmount <= 0 && pricing.effectiveServicePrice > 0) {
         return "paid";
       }
       if (paidAmount > 0) {
@@ -959,7 +1080,12 @@ export async function appointmentsForPatient(patientId: string) {
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
       service_name: appointment.service_doc?.[0]?.name ?? null,
-      service_price: servicePrice,
+      service_price: pricing.effectiveServicePrice,
+      original_service_price: pricing.servicePrice,
+      discount_type: pricing.discountType,
+      discount_value: pricing.discountValue,
+      discount_reason: pricing.discountReason,
+      discount_amount: pricing.discountAmount,
       paid_amount: Number(paidAmount.toFixed(2)),
       outstanding_amount: outstandingAmount,
       payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
@@ -1066,20 +1192,38 @@ export async function appointmentsForBranch(branchId: string) {
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
       service_doc?: Array<{ name?: string; price?: number }>;
-      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_docs?: Array<{
+        amount?: number;
+        status?: string;
+        provider?: string;
+        discount_type?: string;
+        discount_value?: number;
+        discount_reason?: string;
+        discount_amount?: number;
+        created_at?: string;
+        updated_at?: string;
+      }>;
       payment_status_override?: string;
     };
 
-    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const activeDiscount = resolveActiveDiscountFromPayments(appointment.payment_docs);
+
+    const pricing = resolveAppointmentPricing({
+      servicePrice: toNumber(appointment.service_doc?.[0]?.price),
+      discountType: activeDiscount?.type,
+      discountValue: activeDiscount?.value,
+      discountAmount: activeDiscount?.amount,
+      discountReason: activeDiscount?.reason,
+    });
     const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
       const status = String(row.status ?? "").toLowerCase();
       const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
       return isPaidStatus ? sum + toNumber(row.amount) : sum;
     }, 0);
-    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+    const outstandingAmount = Math.max(0, Number((pricing.effectiveServicePrice - paidAmount).toFixed(2)));
 
     const derivedPaymentStatus = (() => {
-      if (outstandingAmount <= 0 && servicePrice > 0) {
+      if (outstandingAmount <= 0 && pricing.effectiveServicePrice > 0) {
         return "paid";
       }
       if (paidAmount > 0) {
@@ -1109,7 +1253,12 @@ export async function appointmentsForBranch(branchId: string) {
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
       service_name: appointment.service_doc?.[0]?.name ?? null,
-      service_price: servicePrice,
+      service_price: pricing.effectiveServicePrice,
+      original_service_price: pricing.servicePrice,
+      discount_type: pricing.discountType,
+      discount_value: pricing.discountValue,
+      discount_reason: pricing.discountReason,
+      discount_amount: pricing.discountAmount,
       paid_amount: Number(paidAmount.toFixed(2)),
       outstanding_amount: outstandingAmount,
       payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
@@ -1189,20 +1338,38 @@ export async function appointmentsAll() {
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
       service_doc?: Array<{ name?: string; price?: number }>;
-      payment_docs?: Array<{ amount?: number; status?: string }>;
+      payment_docs?: Array<{
+        amount?: number;
+        status?: string;
+        provider?: string;
+        discount_type?: string;
+        discount_value?: number;
+        discount_reason?: string;
+        discount_amount?: number;
+        created_at?: string;
+        updated_at?: string;
+      }>;
       payment_status_override?: string;
     };
 
-    const servicePrice = toNumber(appointment.service_doc?.[0]?.price);
+    const activeDiscount = resolveActiveDiscountFromPayments(appointment.payment_docs);
+
+    const pricing = resolveAppointmentPricing({
+      servicePrice: toNumber(appointment.service_doc?.[0]?.price),
+      discountType: activeDiscount?.type,
+      discountValue: activeDiscount?.value,
+      discountAmount: activeDiscount?.amount,
+      discountReason: activeDiscount?.reason,
+    });
     const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
       const status = String(row.status ?? "").toLowerCase();
       const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
       return isPaidStatus ? sum + toNumber(row.amount) : sum;
     }, 0);
-    const outstandingAmount = Math.max(0, Number((servicePrice - paidAmount).toFixed(2)));
+    const outstandingAmount = Math.max(0, Number((pricing.effectiveServicePrice - paidAmount).toFixed(2)));
 
     const derivedPaymentStatus = (() => {
-      if (outstandingAmount <= 0 && servicePrice > 0) {
+      if (outstandingAmount <= 0 && pricing.effectiveServicePrice > 0) {
         return "paid";
       }
       if (paidAmount > 0) {
@@ -1230,7 +1397,12 @@ export async function appointmentsAll() {
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
       service_name: appointment.service_doc?.[0]?.name ?? null,
-      service_price: servicePrice,
+      service_price: pricing.effectiveServicePrice,
+      original_service_price: pricing.servicePrice,
+      discount_type: pricing.discountType,
+      discount_value: pricing.discountValue,
+      discount_reason: pricing.discountReason,
+      discount_amount: pricing.discountAmount,
       paid_amount: Number(paidAmount.toFixed(2)),
       outstanding_amount: outstandingAmount,
       payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
@@ -1265,6 +1437,200 @@ export async function updateAppointmentPaymentStatus(
     { _id: appointmentId, permanently_deleted: { $ne: true } },
     { $set: { payment_status_override: paymentStatus } },
   );
+}
+
+export async function settleAppointmentOutstandingOnsite(
+  id: string,
+  input?: { receivedBy?: string; note?: string },
+) {
+  const db = await getDb();
+  const appointmentId = asObjectId(id);
+  if (!appointmentId) {
+    return { ok: false as const, error: "Invalid appointment ID." };
+  }
+
+  const appointment = await db.collection("appointments").findOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    {
+      projection: {
+        service_id: 1,
+        patient_id: 1,
+      },
+    },
+  );
+  if (!appointment || !(appointment.service_id instanceof ObjectId) || !(appointment.patient_id instanceof ObjectId)) {
+    return { ok: false as const, error: "Appointment not found." };
+  }
+
+  const [service, paymentRows] = await Promise.all([
+    db.collection("services").findOne(
+      { _id: appointment.service_id },
+      { projection: { price: 1 } },
+    ),
+    db.collection("payments").find(
+      { appointment_id: appointmentId },
+      {
+        projection: {
+          amount: 1,
+          status: 1,
+          provider: 1,
+          discount_type: 1,
+          discount_value: 1,
+          discount_reason: 1,
+          discount_amount: 1,
+          created_at: 1,
+          updated_at: 1,
+        },
+      },
+    ).toArray(),
+  ]);
+
+  const activeDiscount = resolveActiveDiscountFromPayments(
+    paymentRows as Array<{
+      discount_type?: unknown;
+      discount_value?: unknown;
+      discount_amount?: unknown;
+      discount_reason?: unknown;
+      provider?: unknown;
+      created_at?: unknown;
+      updated_at?: unknown;
+    }>,
+  );
+
+  const pricing = resolveAppointmentPricing({
+    servicePrice: toNumber(service?.price),
+    discountType: activeDiscount?.type,
+    discountValue: activeDiscount?.value,
+    discountAmount: activeDiscount?.amount,
+    discountReason: activeDiscount?.reason,
+  });
+
+  const paidAmount = paymentRows.reduce((sum, row) => {
+    const status = String(row.status ?? "").toLowerCase();
+    const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+    return isPaidStatus ? sum + toNumber(row.amount) : sum;
+  }, 0);
+
+  const outstandingAmount = Number(Math.max(0, pricing.effectiveServicePrice - paidAmount).toFixed(2));
+  if (outstandingAmount <= 0) {
+    return { ok: false as const, error: "No outstanding balance to settle." };
+  }
+
+  const now = new Date().toISOString();
+  const paymentDoc: {
+    appointment_id: ObjectId;
+    patient_id: ObjectId;
+    amount: number;
+    status: string;
+    provider: string;
+    provider_reference: string;
+    created_at: string;
+    paid_at: string;
+    note?: string;
+    received_by?: ObjectId | string;
+    discount_type?: "percent" | "flat";
+    discount_value?: number;
+    discount_reason?: string;
+    discount_amount?: number;
+  } = {
+    appointment_id: appointmentId,
+    patient_id: appointment.patient_id,
+    amount: outstandingAmount,
+    status: "paid",
+    provider: "onsite",
+    provider_reference: `ONSITE-${appointmentId.toHexString().slice(-6)}-${Date.now()}`,
+    created_at: now,
+    paid_at: now,
+  };
+
+  const normalizedNote = String(input?.note ?? "").trim();
+  if (normalizedNote) {
+    paymentDoc.note = normalizedNote;
+  }
+
+  const receivedBy = String(input?.receivedBy ?? "").trim();
+  if (receivedBy) {
+    paymentDoc.received_by = ObjectId.isValid(receivedBy) ? new ObjectId(receivedBy) : receivedBy;
+  }
+
+  if (activeDiscount && pricing.discountAmount > 0) {
+    paymentDoc.discount_type = pricing.discountType as "percent" | "flat";
+    paymentDoc.discount_value = pricing.discountValue;
+    paymentDoc.discount_reason = pricing.discountReason;
+    paymentDoc.discount_amount = pricing.discountAmount;
+  }
+
+  const created = await db.collection("payments").insertOne(paymentDoc);
+  return {
+    ok: true as const,
+    paymentId: created.insertedId.toHexString(),
+    settledAmount: outstandingAmount,
+  };
+}
+
+export async function updateAppointmentBillingDiscount(
+  id: string,
+  discount: { type: "percent" | "flat" | null; value: number; reason: string },
+) {
+  const db = await getDb();
+  const appointmentId = asObjectId(id);
+  if (!appointmentId) {
+    return;
+  }
+
+  const appointment = await db.collection("appointments").findOne(
+    { _id: appointmentId, permanently_deleted: { $ne: true } },
+    { projection: { service_id: 1 } },
+  );
+  if (!appointment || !(appointment.service_id instanceof ObjectId)) {
+    return;
+  }
+
+  if (!discount.type || discount.value <= 0) {
+    await db.collection("payments").deleteMany({ appointment_id: appointmentId, provider: "discount" });
+    return;
+  }
+
+  const service = await db.collection("services").findOne(
+    { _id: appointment.service_id },
+    { projection: { price: 1 } },
+  );
+  const servicePrice = Math.max(0, toNumber(service?.price));
+
+  const normalizedType = discount.type;
+  const normalizedReason = discount.reason.trim();
+  let normalizedValue = Math.max(0, toNumber(discount.value));
+  let discountAmount = 0;
+
+  if (normalizedType === "percent") {
+    normalizedValue = Math.min(100, normalizedValue);
+    discountAmount = servicePrice * (normalizedValue / 100);
+  } else {
+    discountAmount = Math.min(servicePrice, normalizedValue);
+    normalizedValue = discountAmount;
+  }
+
+  const roundedDiscountAmount = Number(discountAmount.toFixed(2));
+  if (roundedDiscountAmount <= 0) {
+    await db.collection("payments").deleteMany({ appointment_id: appointmentId, provider: "discount" });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  await db.collection("payments").deleteMany({ appointment_id: appointmentId, provider: "discount" });
+  await db.collection("payments").insertOne({
+    appointment_id: appointmentId,
+    amount: 0,
+    status: "applied",
+    provider: "discount",
+    provider_reference: `DISCOUNT-${appointmentId.toHexString().slice(-6)}-${Date.now()}`,
+    discount_type: normalizedType,
+    discount_value: Number(normalizedValue.toFixed(2)),
+    discount_reason: normalizedReason,
+    discount_amount: roundedDiscountAmount,
+    created_at: now,
+    updated_at: now,
+  });
 }
 
 export async function assignDentistToAppointment(id: string, dentistId: string) {
@@ -1309,36 +1675,12 @@ export async function countCompleted(patientId: string) {
 }
 
 export async function patientBalance(patientId: string) {
-  const db = await getDb();
-  const patientObjectId = asObjectId(patientId);
-  if (!patientObjectId) {
-    return 0;
-  }
-
-  const rows = await db
-    .collection("appointments")
-    .aggregate([
-      { $match: { patient_id: patientObjectId, permanently_deleted: { $ne: true } } },
-      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
-      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
-      {
-        $project: {
-          service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
-          paid_amount: { $sum: "$payment_docs.amount" },
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          balance: {
-            $sum: { $subtract: ["$service_price", { $ifNull: ["$paid_amount", 0] }] },
-          },
-        },
-      },
-    ])
-    .toArray();
-
-  return toNumber(rows[0]?.balance);
+  const appointments = await appointmentsForPatient(patientId);
+  return Number(
+    appointments
+      .reduce((sum, row) => sum + Math.max(0, toNumber(row.outstanding_amount)), 0)
+      .toFixed(2),
+  );
 }
 
 export async function payableAppointmentsForPatient(patientId: string) {
@@ -1367,58 +1709,9 @@ export async function payableAppointmentsForPatient(patientId: string) {
           service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Dental Service"] },
           service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
           downpayment_percentage: { $ifNull: [{ $first: "$service_doc.downpayment_percentage" }, 50] },
-          paid_amount: {
-            $sum: {
-              $map: {
-                input: "$payment_docs",
-                as: "payment",
-                in: {
-                  $cond: [
-                    {
-                      $or: [
-                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "paid"] },
-                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "completed"] },
-                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "success"] },
-                        { $eq: [{ $ifNull: ["$$payment.status", "paid"] }, "succeeded"] },
-                      ],
-                    },
-                    { $ifNull: ["$$payment.amount", 0] },
-                    0,
-                  ],
-                },
-              },
-            },
-          },
+          payment_docs: 1,
         },
       },
-      {
-        $addFields: {
-          required_downpayment: {
-            $multiply: ["$service_price", { $divide: ["$downpayment_percentage", 100] }],
-          },
-          outstanding_amount: {
-            $max: [
-              0,
-              {
-                $subtract: ["$service_price", "$paid_amount"],
-              },
-            ],
-          },
-        },
-      },
-      {
-        $addFields: {
-          amount_still_due: {
-            $max: [
-              0,
-              {
-                $subtract: ["$required_downpayment", "$paid_amount"],
-              },
-            ],
-          },
-        },
-      },
-      { $match: { amount_still_due: { $gt: 0 } } },
       { $sort: { appointment_date: -1 } },
     ])
     .toArray();
@@ -1431,24 +1724,57 @@ export async function payableAppointmentsForPatient(patientId: string) {
       service_name?: string;
       service_price?: number;
       downpayment_percentage?: number;
-      paid_amount?: number;
-      outstanding_amount?: number;
-      amount_still_due?: number;
+      payment_docs?: Array<{
+        amount?: number;
+        status?: string;
+        provider?: string;
+        discount_type?: string;
+        discount_value?: number;
+        discount_reason?: string;
+        discount_amount?: number;
+        created_at?: string;
+        updated_at?: string;
+      }>;
     };
+
+    const activeDiscount = resolveActiveDiscountFromPayments(appointment.payment_docs);
+
+    const pricing = resolveAppointmentPricing({
+      servicePrice: toNumber(appointment.service_price),
+      discountType: activeDiscount?.type,
+      discountValue: activeDiscount?.value,
+      discountAmount: activeDiscount?.amount,
+      discountReason: activeDiscount?.reason,
+    });
+
+    const paidAmount = (appointment.payment_docs ?? []).reduce((sum, row) => {
+      const status = String(row.status ?? "").toLowerCase();
+      const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+      return isPaidStatus ? sum + toNumber(row.amount) : sum;
+    }, 0);
+    const downpaymentPercentage = toNumber(appointment.downpayment_percentage ?? 50);
+    const requiredDownpayment = Number((pricing.effectiveServicePrice * (downpaymentPercentage / 100)).toFixed(2));
+    const outstandingAmount = Number(Math.max(0, pricing.effectiveServicePrice - paidAmount).toFixed(2));
+    const amountStillDue = Number(Math.max(0, requiredDownpayment - paidAmount).toFixed(2));
 
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
       status: String(appointment.status ?? "pending"),
       service_name: String(appointment.service_name ?? "Dental Service"),
-      service_price: toNumber(appointment.service_price),
-      downpaymentPercentage: toNumber(appointment.downpayment_percentage ?? 50),
-      paid_amount: toNumber(appointment.paid_amount),
-      outstanding_amount: toNumber(appointment.outstanding_amount),
-      required_downpayment: toNumber(appointment.service_price) * (toNumber(appointment.downpayment_percentage ?? 50) / 100),
-      amount_still_due: toNumber(appointment.amount_still_due),
+      service_price: pricing.effectiveServicePrice,
+      original_service_price: pricing.servicePrice,
+      discount_type: pricing.discountType,
+      discount_value: pricing.discountValue,
+      discount_reason: pricing.discountReason,
+      discount_amount: pricing.discountAmount,
+      downpaymentPercentage,
+      paid_amount: Number(paidAmount.toFixed(2)),
+      outstanding_amount: outstandingAmount,
+      required_downpayment: requiredDownpayment,
+      amount_still_due: amountStillDue,
     };
-  });
+  }).filter((row) => row.amount_still_due > 0);
 }
 
 export async function paymentsForPatient(patientId: string) {
@@ -1461,6 +1787,7 @@ export async function paymentsForPatient(patientId: string) {
   const rows = await db
     .collection("payments")
     .aggregate([
+      { $match: { provider: { $ne: "discount" } } },
       { $lookup: { from: "appointments", localField: "appointment_id", foreignField: "_id", as: "appointment_doc" } },
       { $unwind: "$appointment_doc" },
       { $match: { "appointment_doc.patient_id": patientObjectId } },
@@ -1485,6 +1812,11 @@ export async function paymentsForPatient(patientId: string) {
       service_name?: string;
       amount?: number;
       status?: string;
+      provider?: string;
+      discount_type?: string;
+      discount_value?: number;
+      discount_reason?: string;
+      discount_amount?: number;
     };
     return {
       id: payment._id.toHexString(),
@@ -1492,6 +1824,14 @@ export async function paymentsForPatient(patientId: string) {
       appointment_date: String(payment.appointment_date ?? ""),
       booked_for_name: String(payment.booked_for_name ?? "").trim() || "Self",
       service_name: String(payment.service_name ?? "").trim() || "Dental Service",
+      provider: String(payment.provider ?? "").trim().toLowerCase() || "unknown",
+      discount_type:
+        payment.discount_type === "percent" || payment.discount_type === "flat"
+          ? payment.discount_type
+          : null,
+      discount_value: toNumber(payment.discount_value),
+      discount_reason: String(payment.discount_reason ?? "").trim(),
+      discount_amount: toNumber(payment.discount_amount),
       amount: toNumber(payment.amount),
       status: String(payment.status ?? ""),
     };

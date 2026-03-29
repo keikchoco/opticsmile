@@ -18,6 +18,10 @@ type PaymentIntentRecord = {
   amount?: number;
   status?: string;
   payment_record_id?: ObjectId;
+  discount_type?: "percent" | "flat" | null;
+  discount_value?: number;
+  discount_reason?: string;
+  discount_amount?: number;
 };
 
 export async function POST(req: Request) {
@@ -133,6 +137,10 @@ export async function POST(req: Request) {
     provider: "maya",
     provider_reference: checkoutId,
     request_reference_number: latestIntent.request_reference_number ?? details.requestReferenceNumber,
+    discount_type: latestIntent.discount_type ?? null,
+    discount_value: Number(latestIntent.discount_value ?? 0),
+    discount_reason: String(latestIntent.discount_reason ?? ""),
+    discount_amount: Number(latestIntent.discount_amount ?? 0),
     created_at: now,
     paid_at: now,
   });

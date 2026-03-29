@@ -13,6 +13,10 @@ type PaymentIntentRecord = {
   amount?: number;
   status?: string;
   payment_record_id?: ObjectId;
+  discount_type?: "percent" | "flat" | null;
+  discount_value?: number;
+  discount_reason?: string;
+  discount_amount?: number;
 };
 
 type ReconcileResult =
@@ -83,6 +87,10 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
     provider: "maya",
     provider_reference: intent.checkout_id,
     request_reference_number: maya.requestReferenceNumber ?? intent.request_reference_number,
+    discount_type: intent.discount_type ?? null,
+    discount_value: Number(intent.discount_value ?? 0),
+    discount_reason: String(intent.discount_reason ?? ""),
+    discount_amount: Number(intent.discount_amount ?? 0),
     created_at: now,
     paid_at: now,
   });
@@ -245,6 +253,10 @@ export async function finalizeMayaIntentByReference(
     provider: "maya",
     provider_reference: intent.checkout_id,
     request_reference_number: intent.request_reference_number,
+    discount_type: intent.discount_type ?? null,
+    discount_value: Number(intent.discount_value ?? 0),
+    discount_reason: String(intent.discount_reason ?? ""),
+    discount_amount: Number(intent.discount_amount ?? 0),
     created_at: now,
     paid_at: now,
   });

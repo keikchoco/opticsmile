@@ -5,6 +5,73 @@ import { getDb } from "@/lib/db";
 import { createMayaCheckout, splitFullName } from "@/lib/maya";
 import { patientBalance, paymentsForPatient } from "@/lib/queries";
 
+function resolveDiscountedServicePrice(input: {
+  servicePrice: number;
+  discountType?: unknown;
+  discountValue?: unknown;
+  discountAmount?: unknown;
+}) {
+  const servicePrice = Math.max(0, Number(input.servicePrice ?? 0));
+  const discountType = input.discountType === "percent" || input.discountType === "flat"
+    ? input.discountType
+    : null;
+  const discountValue = Number(input.discountValue ?? 0);
+  const storedDiscountAmount = Number(input.discountAmount ?? 0);
+
+  let discountAmount = 0;
+  if (storedDiscountAmount > 0) {
+    discountAmount = Math.min(servicePrice, storedDiscountAmount);
+  } else if (discountType === "percent" && discountValue > 0) {
+    discountAmount = servicePrice * (Math.min(100, discountValue) / 100);
+  } else if (discountType === "flat" && discountValue > 0) {
+    discountAmount = Math.min(servicePrice, discountValue);
+  }
+
+  return Number(Math.max(0, servicePrice - discountAmount).toFixed(2));
+}
+
+function resolveActiveDiscountFromPaymentRows(
+  rows: Array<{
+    provider?: unknown;
+    discount_type?: unknown;
+    discount_value?: unknown;
+    discount_amount?: unknown;
+    discount_reason?: unknown;
+    created_at?: unknown;
+    updated_at?: unknown;
+  }>,
+) {
+  const candidates = rows
+    .map((row, index) => {
+      const type = row.discount_type === "percent" || row.discount_type === "flat" ? row.discount_type : null;
+      const discountValue = Number(row.discount_value ?? 0);
+      const discountAmount = Number(row.discount_amount ?? 0);
+      if (!type || (discountValue <= 0 && discountAmount <= 0)) {
+        return null;
+      }
+
+      const updatedAt = String(row.updated_at ?? "").trim();
+      const createdAt = String(row.created_at ?? "").trim();
+      const score = Date.parse(updatedAt || createdAt);
+
+      return {
+        type,
+        value: Number.isFinite(discountValue) ? discountValue : 0,
+        amount: Number.isFinite(discountAmount) ? discountAmount : 0,
+        reason: String(row.discount_reason ?? "").trim(),
+        score: Number.isNaN(score) ? index : score,
+      };
+    })
+    .filter((entry): entry is { type: "percent" | "flat"; value: number; amount: number; reason: string; score: number } => Boolean(entry));
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0];
+}
+
 export async function GET() {
   const session = await getSession();
   if (!session || session.role !== "patient") {
@@ -31,11 +98,6 @@ export async function POST(req: Request) {
 
   const body = await req.json().catch(() => null);
   const appointmentIdRaw = String(body?.appointmentId ?? "").trim();
-  const paymentOption = String(body?.paymentOption ?? "downpayment").toLowerCase();
-
-  if (!["downpayment", "full"].includes(paymentOption)) {
-    return NextResponse.json({ error: "Payment option must be 'downpayment' or 'full'." }, { status: 400 });
-  }
 
   if (!ObjectId.isValid(appointmentIdRaw)) {
     return NextResponse.json({ error: "Valid appointmentId is required." }, { status: 400 });
@@ -61,11 +123,40 @@ export async function POST(req: Request) {
     ),
     db.collection("payments").find(
       { appointment_id: appointmentId },
-      { projection: { amount: 1, status: 1 } },
+      {
+        projection: {
+          amount: 1,
+          status: 1,
+          provider: 1,
+          discount_type: 1,
+          discount_value: 1,
+          discount_reason: 1,
+          discount_amount: 1,
+          created_at: 1,
+          updated_at: 1,
+        },
+      },
     ).toArray(),
   ]);
 
-  const servicePrice = Number(service?.price ?? 0);
+  const activeDiscount = resolveActiveDiscountFromPaymentRows(
+    paidRows as Array<{
+      provider?: unknown;
+      discount_type?: unknown;
+      discount_value?: unknown;
+      discount_amount?: unknown;
+      discount_reason?: unknown;
+      created_at?: unknown;
+      updated_at?: unknown;
+    }>,
+  );
+
+  const servicePrice = resolveDiscountedServicePrice({
+    servicePrice: Number(service?.price ?? 0),
+    discountType: activeDiscount?.type,
+    discountValue: activeDiscount?.value,
+    discountAmount: activeDiscount?.amount,
+  });
   const downpaymentPercentage = Number(service?.downpayment_percentage ?? 50);
   const requiredDownpayment = Number((servicePrice * downpaymentPercentage / 100).toFixed(2));
   const paidAmount = paidRows.reduce((sum, row) => {
@@ -79,12 +170,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "The downpayment for this appointment is already fully paid." }, { status: 409 });
   }
 
-  const fullAmountStillDue = Number(Math.max(0, servicePrice - paidAmount).toFixed(2));
-  if (paymentOption === "full" && fullAmountStillDue <= 0) {
-    return NextResponse.json({ error: "This appointment is already fully paid." }, { status: 409 });
-  }
-
-  const chargeAmount = paymentOption === "downpayment" ? amountStillDue : fullAmountStillDue;
+  const chargeAmount = amountStillDue;
 
   const { firstName, lastName } = splitFullName(session.name);
   const origin = new URL(req.url).origin;
@@ -122,6 +208,10 @@ export async function POST(req: Request) {
       amount: chargeAmount,
       currency: "PHP",
       status: "pending",
+      discount_type: activeDiscount?.type ?? null,
+      discount_value: activeDiscount ? Number(activeDiscount.value.toFixed(2)) : 0,
+      discount_reason: activeDiscount?.reason ?? "",
+      discount_amount: activeDiscount ? Number(activeDiscount.amount.toFixed(2)) : 0,
       created_at: now,
       updated_at: now,
       checkout_payload: checkout.raw,

@@ -41,6 +41,7 @@ export async function sendPaymentConfirmationEmail(paymentIdInput: string | Obje
       projection: {
         _id: 1,
         appointment_id: 1,
+        patient_id: 1,
         amount: 1,
         payment_confirmation_email_sent_at: 1,
       },
@@ -78,7 +79,12 @@ export async function sendPaymentConfirmationEmail(paymentIdInput: string | Obje
     return { ok: false as const, reason: "appointment_not_found" as const };
   }
 
-  const patientId = appointment.patient_id instanceof ObjectId ? appointment.patient_id : null;
+  const patientId =
+    payment.patient_id instanceof ObjectId
+      ? payment.patient_id
+      : appointment.patient_id instanceof ObjectId
+        ? appointment.patient_id
+        : null;
   if (!patientId) {
     return { ok: false as const, reason: "invalid_patient_id" as const };
   }

@@ -14,12 +14,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { ComboBox } from "@/components/ui/combobox";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus } from "lucide-react";
+import { Pencil, Trash2, Plus, HandCoins } from "lucide-react";
 
 type BranchRow = { id: string; name: string };
 type DentistRow = { id: string; name: string };
 type ServiceRow = { id: string; name: string; durationMinutes: number; price: number };
-type PatientRow = { id: string; name: string };
+type PatientRow = { id: string; name: string; email?: string };
 type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "unavailable" };
 
 type AppointmentRow = {
@@ -33,6 +33,13 @@ type AppointmentRow = {
   payment_status_overridden?: boolean;
   paid_amount?: number;
   outstanding_amount?: number;
+  service_price?: number;
+  service_name?: string | null;
+  original_service_price?: number;
+  discount_type?: "percent" | "flat" | null;
+  discount_value?: number;
+  discount_amount?: number;
+  discount_reason?: string;
 };
 
 function formatDateTime(dateStr: string) {
@@ -84,6 +91,15 @@ function formatPhpAmount(amount: number) {
   return `PHP ${amount.toFixed(2)}`;
 }
 
+function formatPatientOptionLabel(patient: PatientRow) {
+  const name = String(patient.name ?? "").trim();
+  const email = String(patient.email ?? "").trim();
+  if (!email) {
+    return name;
+  }
+  return `${name} (${email})`;
+}
+
 function getPaymentStatusColor(status: string) {
   switch (status) {
     case "paid":
@@ -106,10 +122,19 @@ export default function AdminAppointmentsManager() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStatus, setEditingStatus] = useState<string>("");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
+  const [editingDiscountType, setEditingDiscountType] = useState<"none" | "percent" | "flat">("none");
+  const [editingDiscountValue, setEditingDiscountValue] = useState<string>("");
+  const [editingDiscountReason, setEditingDiscountReason] = useState<string>("");
   const [isEditSaving, setIsEditSaving] = useState(false);
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [isDeleteConfirming, setIsDeleteConfirming] = useState(false);
+  const [onsitePaymentAppointment, setOnsitePaymentAppointment] = useState<AppointmentRow | null>(null);
+  const [onsitePaymentNote, setOnsitePaymentNote] = useState("");
+  const [onsiteDiscountType, setOnsiteDiscountType] = useState<"none" | "percent" | "flat">("none");
+  const [onsiteDiscountValue, setOnsiteDiscountValue] = useState("");
+  const [onsiteDiscountReason, setOnsiteDiscountReason] = useState("");
+  const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [branches, setBranches] = useState<BranchRow[]>([]);
@@ -315,6 +340,12 @@ export default function AdminAppointmentsManager() {
     setEditingId(appointment.id);
     setEditingStatus(appointment.status);
     setEditingPaymentStatus(appointment.payment_status ?? "unpaid");
+    const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
+    setEditingDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
+    setEditingDiscountValue(
+      hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
+    );
+    setEditingDiscountReason(String(appointment.discount_reason ?? ""));
   };
 
   const handleEditSave = async () => {
@@ -344,10 +375,34 @@ export default function AdminAppointmentsManager() {
         throw new Error(data.error || "Failed to update payment status");
       }
 
+      const parsedDiscountValue = Number(editingDiscountValue);
+      const discountPayload =
+        editingDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
+          ? null
+          : {
+              type: editingDiscountType,
+              value: parsedDiscountValue,
+              reason: editingDiscountReason.trim(),
+            };
+
+      const discountResponse = await fetch(`/api/appointments/${editingId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ billingDiscount: discountPayload }),
+      });
+
+      if (!discountResponse.ok) {
+        const data = await discountResponse.json();
+        throw new Error(data.error || "Failed to update billing discount");
+      }
+
       toast.success("Appointment updated successfully");
       setEditingId(null);
       setEditingStatus("");
       setEditingPaymentStatus("unpaid");
+      setEditingDiscountType("none");
+      setEditingDiscountValue("");
+      setEditingDiscountReason("");
       await fetchAppointments();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update appointment");
@@ -377,6 +432,63 @@ export default function AdminAppointmentsManager() {
       toast.error(err instanceof Error ? err.message : "Failed to cancel appointment");
     } finally {
       setIsDeleteConfirming(false);
+    }
+  };
+
+  const handleSettleOnsitePayment = async () => {
+    if (!onsitePaymentAppointment) {
+      return;
+    }
+
+    setIsOnsitePaymentSaving(true);
+    try {
+      const parsedDiscountValue = Number(onsiteDiscountValue);
+      const discountPayload =
+        onsiteDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
+          ? null
+          : {
+              type: onsiteDiscountType,
+              value: parsedDiscountValue,
+              reason: onsiteDiscountReason.trim(),
+            };
+
+      const discountResponse = await fetch(`/api/appointments/${onsitePaymentAppointment.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ billingDiscount: discountPayload }),
+      });
+      const discountData = (await discountResponse.json().catch(() => ({}))) as { error?: string };
+      if (!discountResponse.ok) {
+        throw new Error(discountData.error || "Failed to update billing discount");
+      }
+
+      const response = await fetch(`/api/appointments/${onsitePaymentAppointment.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          settleOnsitePayment: true,
+          onsitePaymentNote: onsitePaymentNote.trim(),
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as { error?: string; settledAmount?: number };
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to settle onsite payment");
+      }
+
+      toast.success(
+        `Onsite payment recorded${typeof data.settledAmount === "number" ? `: ${formatPhpAmount(data.settledAmount)}` : ""}.`,
+      );
+      setOnsitePaymentAppointment(null);
+      setOnsitePaymentNote("");
+      setOnsiteDiscountType("none");
+      setOnsiteDiscountValue("");
+      setOnsiteDiscountReason("");
+      await fetchAppointments();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to settle onsite payment");
+    } finally {
+      setIsOnsitePaymentSaving(false);
     }
   };
 
@@ -461,7 +573,7 @@ export default function AdminAppointmentsManager() {
               <div className="md:col-span-2">
                 <label className="text-sm font-medium text-slate-700">Patient *</label>
                 <ComboBox
-                  options={createForm.branchId ? patients.map((p) => ({ value: p.id, label: p.name })) : []}
+                  options={createForm.branchId ? patients.map((p) => ({ value: p.id, label: formatPatientOptionLabel(p) })) : []}
                   value={createForm.patientId}
                   onValueChange={(value) => setCreateForm({ ...createForm, patientId: value })}
                   placeholder={createForm.branchId ? "Select patient" : "Select branch first"}
@@ -653,6 +765,7 @@ export default function AdminAppointmentsManager() {
                 <TableHead className="w-32">Branch</TableHead>
                 <TableHead className="w-24">Status</TableHead>
                 <TableHead className="w-24">Payment</TableHead>
+                <TableHead className="w-32">Discount</TableHead>
                 <TableHead className="w-24 text-right">Paid</TableHead>
                 <TableHead className="w-24 text-right">To Pay</TableHead>
                 <TableHead className="w-20">Actions</TableHead>
@@ -698,6 +811,21 @@ export default function AdminAppointmentsManager() {
                       ) : null}
                     </div>
                   </TableCell>
+                  <TableCell className="text-sm text-slate-700">
+                    {Number(appointment.discount_amount ?? 0) > 0 ? (
+                      <div className="leading-tight">
+                        <p className="font-medium text-slate-900">-{formatPhpAmount(Number(appointment.discount_amount ?? 0))}</p>
+                        <p className="text-xs text-slate-500">
+                          {appointment.discount_type === "percent"
+                            ? `${Number(appointment.discount_value ?? 0)}%`
+                            : "Flat"}
+                          {appointment.discount_reason ? ` • ${appointment.discount_reason}` : ""}
+                        </p>
+                      </div>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
                   <TableCell className="text-right text-sm text-slate-700">
                     {formatPhpAmount(Number(appointment.paid_amount ?? 0))}
                   </TableCell>
@@ -706,6 +834,25 @@ export default function AdminAppointmentsManager() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
+                      {Number(appointment.outstanding_amount ?? 0) > 0 ? (
+                        <button
+                          onClick={() => {
+                            setOnsitePaymentAppointment(appointment);
+                            setOnsitePaymentNote("");
+                            const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
+                            setOnsiteDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
+                            setOnsiteDiscountValue(
+                              hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
+                            );
+                            setOnsiteDiscountReason(String(appointment.discount_reason ?? ""));
+                          }}
+                          className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50"
+                          title="Settle onsite payment"
+                        >
+                          <HandCoins className="h-4 w-4" />
+                        </button>
+                      ) : null}
+
                       <Dialog open={editingId === appointment.id} onOpenChange={(open) => !open && setEditingId(null)}>
                         <DialogTrigger asChild>
                           <button
@@ -746,6 +893,76 @@ export default function AdminAppointmentsManager() {
                                 <option value="partial">partial</option>
                                 <option value="paid">paid</option>
                               </select>
+                            </div>
+                            <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                              <label className="text-sm font-medium text-slate-700">Billing Discount</label>
+                              <div className="flex flex-wrap gap-2">
+                                {[5, 10, 15, 20].map((percent) => (
+                                  <button
+                                    key={percent}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingDiscountType("percent");
+                                      setEditingDiscountValue(String(percent));
+                                    }}
+                                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                  >
+                                    {percent}%
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDiscountType("none");
+                                    setEditingDiscountValue("");
+                                  }}
+                                  className="rounded border border-rose-300 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                              <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
+                                <select
+                                  value={editingDiscountType}
+                                  onChange={(e) => setEditingDiscountType(e.target.value as "none" | "percent" | "flat")}
+                                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                                >
+                                  <option value="none">No discount</option>
+                                  <option value="percent">Percent (%)</option>
+                                  <option value="flat">Flat amount (PHP)</option>
+                                </select>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  disabled={editingDiscountType === "none"}
+                                  value={editingDiscountValue}
+                                  onChange={(e) => setEditingDiscountValue(e.target.value)}
+                                  placeholder={editingDiscountType === "percent" ? "Enter percent" : "Enter amount"}
+                                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-100"
+                                />
+                              </div>
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap gap-2">
+                                  {["PWD Discount", "Senior Discount"].map((presetReason) => (
+                                    <button
+                                      key={presetReason}
+                                      type="button"
+                                      onClick={() => setEditingDiscountReason(presetReason)}
+                                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                                    >
+                                      {presetReason}
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={editingDiscountReason}
+                                  onChange={(e) => setEditingDiscountReason(e.target.value)}
+                                  placeholder="Reason for discount"
+                                  className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                                />
+                              </div>
                             </div>
                           </div>
 
@@ -811,6 +1028,160 @@ export default function AdminAppointmentsManager() {
           </Table>
         </div>
       )}
+
+      <Dialog open={Boolean(onsitePaymentAppointment)} onOpenChange={(open) => !open && setOnsitePaymentAppointment(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Settle Onsite Payment</DialogTitle>
+            <DialogDescription>
+              Record the remaining amount as paid onsite for this appointment.
+            </DialogDescription>
+          </DialogHeader>
+
+          {onsitePaymentAppointment ? (
+            <div className="space-y-3">
+              {(() => {
+                const basePrice = Number(onsitePaymentAppointment.original_service_price ?? onsitePaymentAppointment.service_price ?? 0);
+                const paidAmount = Number(onsitePaymentAppointment.paid_amount ?? 0);
+                const enteredValue = Number(onsiteDiscountValue);
+                const normalizedValue = Number.isFinite(enteredValue) ? Math.max(0, enteredValue) : 0;
+                const discountAmount = onsiteDiscountType === "percent"
+                  ? Math.min(basePrice, basePrice * (Math.min(100, normalizedValue) / 100))
+                  : onsiteDiscountType === "flat"
+                    ? Math.min(basePrice, normalizedValue)
+                    : 0;
+                const effectivePrice = Math.max(0, basePrice - discountAmount);
+                const previewRemaining = Math.max(0, effectivePrice - paidAmount);
+
+                return (
+                  <>
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                <p>
+                  Service: <span className="font-medium text-slate-900">{onsitePaymentAppointment.service_name ?? "Dental Service"}</span>
+                </p>
+                {discountAmount > 0 ? (
+                  <>
+                    <p>
+                      Original Price: <span className="font-medium text-slate-900">{formatPhpAmount(basePrice)}</span>
+                    </p>
+                    <p>
+                      Discount: <span className="font-medium text-slate-900">-{formatPhpAmount(discountAmount)}</span>
+                      {onsiteDiscountReason.trim() ? ` (${onsiteDiscountReason.trim()})` : ""}
+                    </p>
+                  </>
+                ) : null}
+                <p>
+                  Paid: <span className="font-medium text-slate-900">{formatPhpAmount(paidAmount)}</span>
+                </p>
+                <p>
+                  Remaining Balance: <span className="font-semibold text-emerald-700">{formatPhpAmount(previewRemaining)}</span>
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                <label className="text-sm font-medium text-slate-700">Billing Discount</label>
+                <div className="flex flex-wrap gap-2">
+                  {[5, 10, 15, 20].map((percent) => (
+                    <button
+                      key={percent}
+                      type="button"
+                      onClick={() => {
+                        setOnsiteDiscountType("percent");
+                        setOnsiteDiscountValue(String(percent));
+                      }}
+                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {percent}%
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOnsiteDiscountType("none");
+                      setOnsiteDiscountValue("");
+                    }}
+                    className="rounded border border-rose-300 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
+                  <select
+                    value={onsiteDiscountType}
+                    onChange={(event) => setOnsiteDiscountType(event.target.value as "none" | "percent" | "flat")}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  >
+                    <option value="none">No discount</option>
+                    <option value="percent">Percent (%)</option>
+                    <option value="flat">Flat amount (PHP)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={onsiteDiscountType === "none"}
+                    value={onsiteDiscountValue}
+                    onChange={(event) => setOnsiteDiscountValue(event.target.value)}
+                    placeholder={onsiteDiscountType === "percent" ? "Enter percent" : "Enter amount"}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-100"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {["PWD Discount", "Senior Discount"].map((presetReason) => (
+                      <button
+                        key={presetReason}
+                        type="button"
+                        onClick={() => setOnsiteDiscountReason(presetReason)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {presetReason}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={onsiteDiscountReason}
+                    onChange={(event) => setOnsiteDiscountReason(event.target.value)}
+                    placeholder="Reason for discount"
+                    className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-slate-700">Payment Note (optional)</label>
+                <textarea
+                  value={onsitePaymentNote}
+                  onChange={(event) => setOnsitePaymentNote(event.target.value)}
+                  placeholder="Example: Paid cash at front desk"
+                  className="mt-1 min-h-20 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm"
+                />
+              </div>
+                  </>
+                );
+              })()}
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setOnsitePaymentAppointment(null)}
+              disabled={isOnsitePaymentSaving}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSettleOnsitePayment}
+              disabled={isOnsitePaymentSaving || !onsitePaymentAppointment}
+              className="bg-emerald-600 hover:bg-emerald-700"
+            >
+              {isOnsitePaymentSaving ? "Saving..." : "Mark Remaining as Paid"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

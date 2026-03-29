@@ -7,10 +7,13 @@ import {
   appointmentBelongsToDentist,
   assignDentistToAppointment,
   isValidStatus,
+  settleAppointmentOutstandingOnsite,
+  updateAppointmentBillingDiscount,
   updateAppointmentDentistNote,
   updateAppointmentPaymentStatus,
   updateAppointmentStatus,
 } from "@/lib/queries";
+import { sendPaymentConfirmationEmail } from "@/lib/payment-confirmation";
 
 type AppointmentEmailDetails = {
   currentStatus: string;
@@ -338,6 +341,65 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
       normalizedPaymentStatus as "unpaid" | "partial" | "paid",
     );
     return NextResponse.json({ ok: true });
+  }
+
+  if (body?.billingDiscount !== undefined) {
+    if (session.role !== "staff" && session.role !== "admin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const billingDiscount = body.billingDiscount;
+    if (billingDiscount === null) {
+      await updateAppointmentBillingDiscount(appointmentId, { type: null, value: 0, reason: "" });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (typeof billingDiscount !== "object") {
+      return NextResponse.json({ error: "Invalid billing discount payload." }, { status: 400 });
+    }
+
+    const normalizedType =
+      billingDiscount.type === "percent" || billingDiscount.type === "flat"
+        ? billingDiscount.type
+        : null;
+    const normalizedValue = Number(billingDiscount.value ?? 0);
+    const normalizedReason = String(billingDiscount.reason ?? "").trim();
+
+    if (!normalizedType || !Number.isFinite(normalizedValue) || normalizedValue <= 0) {
+      await updateAppointmentBillingDiscount(appointmentId, { type: null, value: 0, reason: "" });
+      return NextResponse.json({ ok: true });
+    }
+
+    await updateAppointmentBillingDiscount(appointmentId, {
+      type: normalizedType,
+      value: normalizedValue,
+      reason: normalizedReason,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body?.settleOnsitePayment === true) {
+    if (session.role !== "staff" && session.role !== "admin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const note = String(body?.onsitePaymentNote ?? "").trim();
+    const result = await settleAppointmentOutstandingOnsite(appointmentId, {
+      receivedBy: session.id,
+      note,
+    });
+
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: 409 });
+    }
+
+    try {
+      await sendPaymentConfirmationEmail(result.paymentId);
+    } catch (error) {
+      console.error("Onsite payment confirmation email failed:", error);
+    }
+
+    return NextResponse.json({ ok: true, paymentId: result.paymentId, settledAmount: result.settledAmount });
   }
 
   if (body?.dentistId !== undefined) {

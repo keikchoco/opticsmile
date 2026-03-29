@@ -13,7 +13,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ComboBox } from "@/components/ui/combobox";
-import { Pencil, Plus } from "lucide-react";
+import { HandCoins, Pencil, Plus } from "lucide-react";
 
 type Appointment = {
   id: string;
@@ -26,12 +26,19 @@ type Appointment = {
   payment_status_overridden?: boolean;
   paid_amount?: number;
   outstanding_amount?: number;
+  service_price?: number;
   branch?: string | null;
+  service_name?: string | null;
+  original_service_price?: number;
+  discount_type?: "percent" | "flat" | null;
+  discount_value?: number;
+  discount_amount?: number;
+  discount_reason?: string;
 };
 
 type Dentist = { id: string; name: string };
 type Service = { id: string; name: string; durationMinutes: number };
-type Patient = { id: string; name: string };
+type Patient = { id: string; name: string; email?: string };
 
 const statusOptions = ["pending", "confirmed", "completed", "cancelled"] as const;
 
@@ -52,6 +59,15 @@ function formatPhpAmount(amount: number) {
   return `PHP ${amount.toFixed(2)}`;
 }
 
+function formatPatientOptionLabel(patient: Patient) {
+  const name = String(patient.name ?? "").trim();
+  const email = String(patient.email ?? "").trim();
+  if (!email) {
+    return name;
+  }
+  return `${name} (${email})`;
+}
+
 export default function StaffAppointmentsPage() {
   const [rows, setRows] = useState<Appointment[]>([]);
   const [dentists, setDentists] = useState<Dentist[]>([]);
@@ -67,7 +83,16 @@ export default function StaffAppointmentsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStatus, setEditingStatus] = useState<"pending" | "confirmed" | "completed" | "cancelled">("pending");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
+  const [editingDiscountType, setEditingDiscountType] = useState<"none" | "percent" | "flat">("none");
+  const [editingDiscountValue, setEditingDiscountValue] = useState("");
+  const [editingDiscountReason, setEditingDiscountReason] = useState("");
   const [isEditSaving, setIsEditSaving] = useState(false);
+  const [onsitePaymentRow, setOnsitePaymentRow] = useState<Appointment | null>(null);
+  const [onsitePaymentNote, setOnsitePaymentNote] = useState("");
+  const [onsiteDiscountType, setOnsiteDiscountType] = useState<"none" | "percent" | "flat">("none");
+  const [onsiteDiscountValue, setOnsiteDiscountValue] = useState("");
+  const [onsiteDiscountReason, setOnsiteDiscountReason] = useState("");
+  const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
   const [createForm, setCreateForm] = useState({
     patientId: "",
     dentistId: "",
@@ -192,6 +217,10 @@ export default function StaffAppointmentsPage() {
     setEditingId(row.id);
     setEditingStatus((row.status as "pending" | "confirmed" | "completed" | "cancelled") ?? "pending");
     setEditingPaymentStatus(row.payment_status ?? "unpaid");
+    const hasDiscount = Number(row.discount_amount ?? 0) > 0;
+    setEditingDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
+    setEditingDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
+    setEditingDiscountReason(String(row.discount_reason ?? ""));
   }
 
   async function saveEditModal() {
@@ -221,14 +250,95 @@ export default function StaffAppointmentsPage() {
         throw new Error(paymentBody.error ?? "Failed to update payment status.");
       }
 
+      const parsedDiscountValue = Number(editingDiscountValue);
+      const discountPayload =
+        editingDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
+          ? null
+          : {
+              type: editingDiscountType,
+              value: parsedDiscountValue,
+              reason: editingDiscountReason.trim(),
+            };
+
+      const discountResponse = await fetch(`/api/appointments/${editingId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ billingDiscount: discountPayload }),
+      });
+      const discountBody = (await discountResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!discountResponse.ok || !discountBody.ok) {
+        throw new Error(discountBody.error ?? "Failed to update billing discount.");
+      }
+
       toast.success("Appointment updated.");
       setEditingId(null);
+      setEditingDiscountType("none");
+      setEditingDiscountValue("");
+      setEditingDiscountReason("");
       await load();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to update appointment.";
       toast.error(message);
     } finally {
       setIsEditSaving(false);
+    }
+  }
+
+  async function settleOnsitePayment() {
+    if (!onsitePaymentRow) {
+      return;
+    }
+
+    setIsOnsitePaymentSaving(true);
+    try {
+      const parsedDiscountValue = Number(onsiteDiscountValue);
+      const discountPayload =
+        onsiteDiscountType === "none" || !Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0
+          ? null
+          : {
+              type: onsiteDiscountType,
+              value: parsedDiscountValue,
+              reason: onsiteDiscountReason.trim(),
+            };
+
+      const discountResponse = await fetch(`/api/appointments/${onsitePaymentRow.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ billingDiscount: discountPayload }),
+      });
+      const discountBody = (await discountResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!discountResponse.ok || !discountBody.ok) {
+        throw new Error(discountBody.error ?? "Failed to update billing discount.");
+      }
+
+      const response = await fetch(`/api/appointments/${onsitePaymentRow.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          settleOnsitePayment: true,
+          onsitePaymentNote: onsitePaymentNote.trim(),
+        }),
+      });
+
+      const body = (await response.json().catch(() => ({}))) as { error?: string; settledAmount?: number };
+      if (!response.ok) {
+        throw new Error(body.error ?? "Failed to settle onsite payment.");
+      }
+
+      toast.success(
+        `Onsite payment recorded${typeof body.settledAmount === "number" ? `: ${formatPhpAmount(body.settledAmount)}` : ""}.`,
+      );
+      setOnsitePaymentRow(null);
+      setOnsitePaymentNote("");
+      setOnsiteDiscountType("none");
+      setOnsiteDiscountValue("");
+      setOnsiteDiscountReason("");
+      await load();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to settle onsite payment.";
+      toast.error(message);
+    } finally {
+      setIsOnsitePaymentSaving(false);
     }
   }
 
@@ -328,7 +438,7 @@ export default function StaffAppointmentsPage() {
                   <div>
                     <label className="text-sm font-medium text-slate-700">Patient *</label>
                     <ComboBox
-                      options={patients.map((p) => ({ value: p.id, label: p.name }))}
+                      options={patients.map((p) => ({ value: p.id, label: formatPatientOptionLabel(p) }))}
                       value={createForm.patientId}
                       onValueChange={(value) => setCreateForm({ ...createForm, patientId: value })}
                       placeholder="Select patient"
@@ -449,6 +559,12 @@ export default function StaffAppointmentsPage() {
                   ) : null}
                   <span className="text-xs text-slate-600">Paid: {formatPhpAmount(Number(row.paid_amount ?? 0))}</span>
                   <span className="text-xs text-slate-600">To Pay: {formatPhpAmount(Number(row.outstanding_amount ?? 0))}</span>
+                  {Number(row.discount_amount ?? 0) > 0 ? (
+                    <span className="text-xs text-indigo-700">
+                      Discount: -{formatPhpAmount(Number(row.discount_amount ?? 0))}
+                      {row.discount_reason ? ` (${row.discount_reason})` : ""}
+                    </span>
+                  ) : null}
                 </div>
                 <select
                   className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
@@ -466,6 +582,24 @@ export default function StaffAppointmentsPage() {
                   <Pencil className="mr-1 h-4 w-4" />
                   Edit Statuses
                 </Button>
+                {Number(row.outstanding_amount ?? 0) > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setOnsitePaymentRow(row);
+                      setOnsitePaymentNote("");
+                      const hasDiscount = Number(row.discount_amount ?? 0) > 0;
+                      setOnsiteDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
+                      setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
+                      setOnsiteDiscountReason(String(row.discount_reason ?? ""));
+                    }}
+                    className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                  >
+                    <HandCoins className="mr-1 h-4 w-4" />
+                    Settle Onsite
+                  </Button>
+                ) : null}
               </div>
             </article>
           ))}
@@ -480,6 +614,7 @@ export default function StaffAppointmentsPage() {
                 <th className="px-3 py-3">Date</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3">Payment</th>
+                <th className="px-3 py-3">Discount</th>
                 <th className="px-3 py-3 text-right">Paid</th>
                 <th className="px-3 py-3 text-right">To Pay</th>
                 <th className="px-3 py-3 text-right">Action</th>
@@ -488,7 +623,7 @@ export default function StaffAppointmentsPage() {
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-6 text-center text-slate-500" colSpan={8}>
+                  <td className="px-3 py-6 text-center text-slate-500" colSpan={9}>
                     No appointments found.
                   </td>
                 </tr>
@@ -528,10 +663,33 @@ export default function StaffAppointmentsPage() {
                       ) : null}
                     </div>
                   </td>
+                  <td className="px-3 py-3 text-slate-600">
+                    {Number(row.discount_amount ?? 0) > 0
+                      ? `-${formatPhpAmount(Number(row.discount_amount ?? 0))}${row.discount_reason ? ` (${row.discount_reason})` : ""}`
+                      : "-"}
+                  </td>
                   <td className="px-3 py-3 text-right text-slate-600">{formatPhpAmount(Number(row.paid_amount ?? 0))}</td>
                   <td className="px-3 py-3 text-right font-medium text-slate-900">{formatPhpAmount(Number(row.outstanding_amount ?? 0))}</td>
                   <td className="px-3 py-3">
                     <div className="flex justify-end gap-2">
+                      {Number(row.outstanding_amount ?? 0) > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setOnsitePaymentRow(row);
+                            setOnsitePaymentNote("");
+                            const hasDiscount = Number(row.discount_amount ?? 0) > 0;
+                            setOnsiteDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
+                            setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
+                            setOnsiteDiscountReason(String(row.discount_reason ?? ""));
+                          }}
+                          className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <HandCoins className="mr-1 h-4 w-4" />
+                          Settle Onsite
+                        </Button>
+                      ) : null}
                       <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
                         <Pencil className="mr-1 h-4 w-4" />
                         Edit
@@ -579,6 +737,77 @@ export default function StaffAppointmentsPage() {
                   <option value="paid">paid</option>
                 </select>
               </div>
+
+              <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                <label className="text-sm font-medium text-slate-700">Billing Discount</label>
+                <div className="flex flex-wrap gap-2">
+                  {[5, 10, 15, 20].map((percent) => (
+                    <button
+                      key={percent}
+                      type="button"
+                      onClick={() => {
+                        setEditingDiscountType("percent");
+                        setEditingDiscountValue(String(percent));
+                      }}
+                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {percent}%
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDiscountType("none");
+                      setEditingDiscountValue("");
+                    }}
+                    className="rounded border border-rose-300 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
+                  <select
+                    value={editingDiscountType}
+                    onChange={(event) => setEditingDiscountType(event.target.value as "none" | "percent" | "flat")}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  >
+                    <option value="none">No discount</option>
+                    <option value="percent">Percent (%)</option>
+                    <option value="flat">Flat amount (PHP)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={editingDiscountType === "none"}
+                    value={editingDiscountValue}
+                    onChange={(event) => setEditingDiscountValue(event.target.value)}
+                    placeholder={editingDiscountType === "percent" ? "Enter percent" : "Enter amount"}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-100"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {["PWD Discount", "Senior Discount"].map((presetReason) => (
+                      <button
+                        key={presetReason}
+                        type="button"
+                        onClick={() => setEditingDiscountReason(presetReason)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {presetReason}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={editingDiscountReason}
+                    onChange={(event) => setEditingDiscountReason(event.target.value)}
+                    placeholder="Reason for discount"
+                    className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  />
+                </div>
+              </div>
             </div>
 
             <DialogFooter>
@@ -587,6 +816,153 @@ export default function StaffAppointmentsPage() {
               </Button>
               <Button onClick={() => void saveEditModal()} disabled={isEditSaving}>
                 {isEditSaving ? "Saving..." : "Save"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={Boolean(onsitePaymentRow)} onOpenChange={(open) => !open && setOnsitePaymentRow(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Settle Onsite Payment</DialogTitle>
+              <DialogDescription>Record the remaining amount as paid onsite for this appointment.</DialogDescription>
+            </DialogHeader>
+
+            {onsitePaymentRow ? (
+              <div className="space-y-3">
+                {(() => {
+                  const basePrice = Number(onsitePaymentRow.original_service_price ?? onsitePaymentRow.service_price ?? 0);
+                  const paidAmount = Number(onsitePaymentRow.paid_amount ?? 0);
+                  const enteredValue = Number(onsiteDiscountValue);
+                  const normalizedValue = Number.isFinite(enteredValue) ? Math.max(0, enteredValue) : 0;
+                  const discountAmount = onsiteDiscountType === "percent"
+                    ? Math.min(basePrice, basePrice * (Math.min(100, normalizedValue) / 100))
+                    : onsiteDiscountType === "flat"
+                      ? Math.min(basePrice, normalizedValue)
+                      : 0;
+                  const previewRemaining = Math.max(0, basePrice - discountAmount - paidAmount);
+
+                  return (
+                    <>
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                  <p>
+                    Service: <span className="font-medium text-slate-900">{onsitePaymentRow.service_name ?? "Dental Service"}</span>
+                  </p>
+                  {discountAmount > 0 ? (
+                    <>
+                      <p>
+                        Original Price: <span className="font-medium text-slate-900">{formatPhpAmount(basePrice)}</span>
+                      </p>
+                      <p>
+                        Discount: <span className="font-medium text-slate-900">-{formatPhpAmount(discountAmount)}</span>
+                        {onsiteDiscountReason.trim() ? ` (${onsiteDiscountReason.trim()})` : ""}
+                      </p>
+                    </>
+                  ) : null}
+                  <p>
+                    Paid: <span className="font-medium text-slate-900">{formatPhpAmount(paidAmount)}</span>
+                  </p>
+                  <p>
+                    Remaining Balance: <span className="font-semibold text-emerald-700">{formatPhpAmount(previewRemaining)}</span>
+                  </p>
+                </div>
+
+                <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3">
+                  <label className="text-sm font-medium text-slate-700">Billing Discount</label>
+                  <div className="flex flex-wrap gap-2">
+                    {[5, 10, 15, 20].map((percent) => (
+                      <button
+                        key={percent}
+                        type="button"
+                        onClick={() => {
+                          setOnsiteDiscountType("percent");
+                          setOnsiteDiscountValue(String(percent));
+                        }}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {percent}%
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOnsiteDiscountType("none");
+                        setOnsiteDiscountValue("");
+                      }}
+                      className="rounded border border-rose-300 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-[140px_1fr]">
+                    <select
+                      value={onsiteDiscountType}
+                      onChange={(event) => setOnsiteDiscountType(event.target.value as "none" | "percent" | "flat")}
+                      className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    >
+                      <option value="none">No discount</option>
+                      <option value="percent">Percent (%)</option>
+                      <option value="flat">Flat amount (PHP)</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      disabled={onsiteDiscountType === "none"}
+                      value={onsiteDiscountValue}
+                      onChange={(event) => setOnsiteDiscountValue(event.target.value)}
+                      placeholder={onsiteDiscountType === "percent" ? "Enter percent" : "Enter amount"}
+                      className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-100"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {["PWD Discount", "Senior Discount"].map((presetReason) => (
+                        <button
+                          key={presetReason}
+                          type="button"
+                          onClick={() => setOnsiteDiscountReason(presetReason)}
+                          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          {presetReason}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={onsiteDiscountReason}
+                      onChange={(event) => setOnsiteDiscountReason(event.target.value)}
+                      placeholder="Reason for discount"
+                      className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-sm font-medium text-slate-700">Payment Note (optional)</label>
+                  <textarea
+                    value={onsitePaymentNote}
+                    onChange={(event) => setOnsitePaymentNote(event.target.value)}
+                    placeholder="Example: Paid cash at front desk"
+                    className="mt-1 min-h-20 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+                    </>
+                  );
+                })()}
+              </div>
+            ) : null}
+
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOnsitePaymentRow(null)} disabled={isOnsitePaymentSaving}>
+                Cancel
+              </Button>
+              <Button
+                onClick={() => void settleOnsitePayment()}
+                disabled={isOnsitePaymentSaving || !onsitePaymentRow}
+                className="bg-emerald-600 hover:bg-emerald-700"
+              >
+                {isOnsitePaymentSaving ? "Saving..." : "Mark Remaining as Paid"}
               </Button>
             </DialogFooter>
           </DialogContent>
