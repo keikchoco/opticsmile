@@ -15,7 +15,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { Role } from "@/lib/types";
+import { Switch } from "@/components/ui/switch";
+import { canManageRole, type Role } from "@/lib/types";
 
 type UserRow = {
   id: string;
@@ -24,6 +25,7 @@ type UserRow = {
   role: Role;
   phone: string;
   branchId: string | null;
+  disabled: boolean;
 };
 
 type BranchRow = {
@@ -36,6 +38,8 @@ type Props = {
   branches: BranchRow[];
   allowedRoles?: Role[];
   fixedBranchId?: string | null;
+  currentUserId?: string | null;
+  currentUserRole: Role;
 };
 
 const roleOptions: Role[] = ["patient", "dentist", "staff", "admin"];
@@ -49,9 +53,12 @@ export default function AdminUsersManager({
   branches,
   allowedRoles = roleOptions,
   fixedBranchId = null,
+  currentUserId = null,
+  currentUserRole,
 }: Props) {
   const defaultRole = allowedRoles[0] ?? "patient";
   const isBranchLocked = Boolean(fixedBranchId);
+  const manageableRoles = allowedRoles.filter((role) => canManageRole(currentUserRole, role));
 
   const [users, setUsers] = useState(initialUsers);
   const [query, setQuery] = useState("");
@@ -78,6 +85,10 @@ export default function AdminUsersManager({
   const [editPhone, setEditPhone] = useState("");
   const [editBranchId, setEditBranchId] = useState(fixedBranchId ?? "");
   const [editPassword, setEditPassword] = useState("");
+  const [editDisabled, setEditDisabled] = useState(false);
+
+  const isCurrentUser = (userId: string) => currentUserId !== null && userId === currentUserId;
+  const canManageUser = (userRole: Role) => canManageRole(currentUserRole, userRole);
 
   const resetAddForm = () => {
     setNewName("");
@@ -89,6 +100,11 @@ export default function AdminUsersManager({
   };
 
   const openEdit = (user: UserRow) => {
+    if (!canManageUser(user.role)) {
+      toast.error("You cannot edit accounts above your role.");
+      return;
+    }
+
     setSelectedUser(user);
     setEditName(user.name);
     setEditEmail(user.email);
@@ -96,6 +112,7 @@ export default function AdminUsersManager({
     setEditPhone(user.phone);
     setEditBranchId(fixedBranchId ?? user.branchId ?? "");
     setEditPassword("");
+    setEditDisabled(user.disabled);
     setIsEditOpen(true);
   };
 
@@ -108,9 +125,15 @@ export default function AdminUsersManager({
     setEditPhone("");
     setEditBranchId(fixedBranchId ?? "");
     setEditPassword("");
+    setEditDisabled(false);
   };
 
   const openDelete = (user: UserRow) => {
+    if (!canManageUser(user.role)) {
+      toast.error("You cannot edit accounts above your role.");
+      return;
+    }
+
     setSelectedUser(user);
     setIsDeleteOpen(true);
   };
@@ -172,6 +195,7 @@ export default function AdminUsersManager({
             role: newRole,
             phone,
             branchId: branchId || null,
+            disabled: false,
           },
         ].sort((a, b) => a.name.localeCompare(b.name)),
       );
@@ -198,6 +222,11 @@ export default function AdminUsersManager({
       return;
     }
 
+    if (selectedUser && !canManageUser(selectedUser.role)) {
+      toast.error("You cannot edit accounts above your role.");
+      return;
+    }
+
     if (!name) {
       toast.error("Name is required.");
       return;
@@ -220,6 +249,7 @@ export default function AdminUsersManager({
           phone,
           branchId: branchId || null,
           password: editPassword.trim() || undefined,
+          disabled: editDisabled,
         }),
       });
       const body = await parseJson<{ ok?: boolean; error?: string }>(response);
@@ -239,6 +269,7 @@ export default function AdminUsersManager({
                   role: editRole,
                   phone,
                   branchId: branchId || null,
+                      disabled: editDisabled,
                 }
               : item,
           )
@@ -261,6 +292,11 @@ export default function AdminUsersManager({
       return;
     }
 
+    if (!canManageUser(user.role)) {
+      toast.error("You cannot edit accounts above your role.");
+      return;
+    }
+
     setBusyUserId(user.id);
     try {
       const response = await fetch(`/api/users/${user.id}`, { method: "DELETE" });
@@ -275,6 +311,52 @@ export default function AdminUsersManager({
       toast.success("User deleted.");
     } catch (caughtError) {
       const message = caughtError instanceof Error ? caughtError.message : "Failed to delete user.";
+      toast.error(message);
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const toggleUserDisabled = async (user: UserRow) => {
+    if (!canManageUser(user.role)) {
+      toast.error("You cannot edit accounts above your role.");
+      return;
+    }
+
+    if (isCurrentUser(user.id)) {
+      toast.error("You cannot disable your own account.");
+      return;
+    }
+
+    const userId = user.id;
+    setBusyUserId(userId);
+    try {
+      const response = await fetch(`/api/users/${userId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          phone: user.phone,
+          branchId: user.branchId,
+          disabled: !user.disabled,
+        }),
+      });
+      const body = await parseJson<{ ok?: boolean; error?: string }>(response);
+
+      if (!response.ok || !body.ok) {
+        throw new Error(body.error ?? "Failed to update user status.");
+      }
+
+      setUsers((current) =>
+        current
+          .map((item) => (item.id === userId ? { ...item, disabled: !user.disabled } : item))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      toast.success(user.disabled ? "User enabled." : "User disabled.");
+    } catch (caughtError) {
+      const message = caughtError instanceof Error ? caughtError.message : "Failed to update user status.";
       toast.error(message);
     } finally {
       setBusyUserId(null);
@@ -313,6 +395,7 @@ export default function AdminUsersManager({
         user.email,
         user.phone,
         user.role,
+        user.disabled ? "disabled" : "active",
         branchName(user.branchId),
       ]
         .join(" ")
@@ -355,7 +438,7 @@ export default function AdminUsersManager({
               className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
             >
               <option value="all">All roles</option>
-              {allowedRoles.map((role) => (
+              {manageableRoles.map((role) => (
                 <option key={role} value={role} className="capitalize">
                   {role}
                 </option>
@@ -431,7 +514,7 @@ export default function AdminUsersManager({
                         onChange={(e) => setNewRole(e.target.value as Role)}
                         className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
                       >
-                        {allowedRoles.map((role) => (
+                        {manageableRoles.map((role) => (
                           <option key={role} value={role} className="capitalize">
                             {role}
                           </option>
@@ -490,14 +573,26 @@ export default function AdminUsersManager({
               <p className="text-base font-semibold text-slate-900">{user.name || "Unknown"}</p>
               <p className="mt-1 break-all text-sm text-slate-600">{user.email || "-"}</p>
               <p className="mt-1 text-sm text-slate-600">Role: {user.role || "-"}</p>
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
+                  <p className="text-sm text-slate-600">{user.disabled ? "Disabled" : "Active"}</p>
+                </div>
+                <Switch
+                  checked={!user.disabled}
+                  onCheckedChange={() => toggleUserDisabled(user)}
+                  disabled={isBusy || isCurrentUser(user.id) || !canManageUser(user.role)}
+                  aria-label={`${user.disabled ? "Enable" : "Disable"} ${user.name}`}
+                />
+              </div>
               <p className="mt-1 text-sm text-slate-600">Phone: {user.phone || "-"}</p>
               <p className="mt-1 text-sm text-slate-600">Branch: {branchName(user.branchId)}</p>
               <p className="mt-2 break-all text-xs text-slate-500">ID: {user.id}</p>
               <div className="mt-4 grid grid-cols-2 gap-2">
-                <Button variant="outline" size="sm" onClick={() => openEdit(user)} disabled={isBusy}>
+                <Button variant="outline" size="sm" onClick={() => openEdit(user)} disabled={isBusy || !canManageUser(user.role)}>
                   Edit
                 </Button>
-                <Button variant="destructive" size="sm" onClick={() => openDelete(user)} disabled={isBusy}>
+                <Button variant="destructive" size="sm" onClick={() => openDelete(user)} disabled={isBusy || !canManageUser(user.role)}>
                   Delete
                 </Button>
               </div>
@@ -513,6 +608,7 @@ export default function AdminUsersManager({
               <TableHead>Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Role</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Phone</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead className="text-right">Actions</TableHead>
@@ -521,7 +617,7 @@ export default function AdminUsersManager({
           <TableBody>
             {filteredUsers.length === 0 ? (
               <TableRow>
-                <TableCell className="text-center text-slate-500" colSpan={6}>
+                <TableCell className="text-center text-slate-500" colSpan={7}>
                   {users.length === 0 ? "No users found." : "No users match the selected filters."}
                 </TableCell>
               </TableRow>
@@ -534,14 +630,25 @@ export default function AdminUsersManager({
                   <TableCell className="font-medium">{user.name}</TableCell>
                   <TableCell>{user.email}</TableCell>
                   <TableCell className="capitalize">{user.role}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-3">
+                      <Switch
+                        checked={!user.disabled}
+                        onCheckedChange={() => toggleUserDisabled(user)}
+                            disabled={isBusy || isCurrentUser(user.id) || !canManageUser(user.role)}
+                        aria-label={`${user.disabled ? "Enable" : "Disable"} ${user.name}`}
+                      />
+                      <span className="text-sm text-slate-600">{user.disabled ? "Disabled" : "Active"}</span>
+                    </div>
+                  </TableCell>
                   <TableCell>{user.phone || "-"}</TableCell>
                   <TableCell>{branchName(user.branchId)}</TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-2">
-                      <Button variant="outline" size="sm" onClick={() => openEdit(user)} disabled={isBusy}>
+                          <Button variant="outline" size="sm" onClick={() => openEdit(user)} disabled={isBusy || !canManageUser(user.role)}>
                         Edit
                       </Button>
-                      <Button variant="destructive" size="sm" onClick={() => openDelete(user)} disabled={isBusy}>
+                          <Button variant="destructive" size="sm" onClick={() => openDelete(user)} disabled={isBusy || !canManageUser(user.role)}>
                         Delete
                       </Button>
                     </div>
@@ -587,7 +694,7 @@ export default function AdminUsersManager({
                   onChange={(e) => setEditRole(e.target.value as Role)}
                   className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm capitalize"
                 >
-                  {allowedRoles.map((role) => (
+                  {manageableRoles.map((role) => (
                     <option key={role} value={role} className="capitalize">
                       {role}
                     </option>
@@ -599,6 +706,22 @@ export default function AdminUsersManager({
                 <Input id="edit-user-phone" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
               </div>
             </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3">
+              <div className="space-y-1">
+                <Label htmlFor="edit-user-disabled">Account Status</Label>
+                <p className="text-sm text-slate-500">Disable this account to block login access.</p>
+              </div>
+              <Switch
+                id="edit-user-disabled"
+                checked={!editDisabled}
+                onCheckedChange={(checked) => setEditDisabled(!checked)}
+                disabled={busyUserId === selectedUser?.id || isCurrentUser(selectedUser?.id ?? "") || !canManageUser(selectedUser?.role ?? "patient")}
+                aria-label="Toggle account status"
+              />
+            </div>
+            {isCurrentUser(selectedUser?.id ?? "") ? (
+              <p className="text-sm text-amber-700">You cannot disable your own account.</p>
+            ) : null}
             {!isBranchLocked ? (
               <div className="grid gap-2">
               <Label htmlFor="edit-user-branch">Branch (optional)</Label>

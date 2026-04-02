@@ -30,14 +30,14 @@ export default function LoginPage() {
 
   async function readResponseData(
     res: Response,
-  ): Promise<{ error?: string; role?: string }> {
+  ): Promise<{ error?: string; role?: string; code?: string }> {
     const text = await res.text();
     if (!text) {
       return {};
     }
 
     try {
-      return JSON.parse(text) as { error?: string; role?: string };
+      return JSON.parse(text) as { error?: string; role?: string; code?: string };
     } catch {
       return {};
     }
@@ -61,6 +61,10 @@ export default function LoginPage() {
         const data = await readResponseData(res);
 
         if (!res.ok) {
+          if (res.status === 403 && data.code === "ACCOUNT_DISABLED") {
+            router.replace("/account-disabled?source=login");
+            return;
+          }
           setError(data.error ?? "Login failed.");
           return;
         }

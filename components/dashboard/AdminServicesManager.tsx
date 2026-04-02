@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 
 type BranchRow = {
@@ -29,6 +30,7 @@ type ServiceRow = {
   price: number;
   durationMinutes: number;
   downpaymentPercentage?: number;
+  enabled: boolean;
 };
 
 type Props = {
@@ -46,6 +48,10 @@ function formatPrice(value: number) {
 
 function formatDuration(value: number) {
   return `${value} min`;
+}
+
+function formatStatus(enabled: boolean) {
+  return enabled ? "Enabled" : "Disabled";
 }
 
 const durationOptions = Array.from({ length: 16 }, (_, index) => (index + 1) * 30);
@@ -70,6 +76,7 @@ export default function AdminServicesManager({ branches }: Props) {
   const [editingServicePrice, setEditingServicePrice] = useState("");
   const [editingServiceDuration, setEditingServiceDuration] = useState("30");
   const [editingServiceDownpayment, setEditingServiceDownpayment] = useState("50");
+  const [editingServiceEnabled, setEditingServiceEnabled] = useState(true);
 
   const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -82,7 +89,7 @@ export default function AdminServicesManager({ branches }: Props) {
   const loadServices = useCallback(async (branchId: string) => {
     setIsLoadingServices(true);
     try {
-      const response = await fetch(`/api/services?branchId=${encodeURIComponent(branchId)}`);
+      const response = await fetch(`/api/services?branchId=${encodeURIComponent(branchId)}&includeDisabled=true`);
       const body = await parseJson<Array<ServiceRow> | { error?: string }>(response);
 
       if (!response.ok || !Array.isArray(body)) {
@@ -98,6 +105,7 @@ export default function AdminServicesManager({ branches }: Props) {
             price: Number(service.price ?? 0),
             durationMinutes: Number(service.durationMinutes ?? 30),
             downpaymentPercentage: Number(service.downpaymentPercentage ?? 50),
+            enabled: service.enabled !== false,
           }))
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
@@ -143,6 +151,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServicePrice(String(service.price));
     setEditingServiceDuration(String(service.durationMinutes || 30));
     setEditingServiceDownpayment(String(service.downpaymentPercentage ?? 50));
+    setEditingServiceEnabled(service.enabled);
     setIsEditOpen(true);
   };
 
@@ -153,6 +162,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServicePrice("");
     setEditingServiceDuration("30");
     setEditingServiceDownpayment("50");
+    setEditingServiceEnabled(true);
   };
 
   const openDelete = (service: ServiceRow) => {
@@ -230,6 +240,7 @@ export default function AdminServicesManager({ branches }: Props) {
           price: parsedPrice,
           durationMinutes: parsedDurationMinutes,
           downpaymentPercentage: parsedDownpaymentPercentage,
+          enabled: true,
         }].sort((a, b) =>
           a.name.localeCompare(b.name),
         ),
@@ -294,6 +305,7 @@ export default function AdminServicesManager({ branches }: Props) {
           price: parsedPrice,
           durationMinutes: parsedDurationMinutes,
           downpaymentPercentage: parsedDownpaymentPercentage,
+          enabled: editingServiceEnabled,
         }),
       });
       const body = await parseJson<{ ok?: boolean; error?: string }>(response);
@@ -306,7 +318,7 @@ export default function AdminServicesManager({ branches }: Props) {
         current
           .map((service) =>
             service.id === serviceId
-              ? { ...service, name: trimmedName, price: parsedPrice, durationMinutes: parsedDurationMinutes, downpaymentPercentage: parsedDownpaymentPercentage }
+              ? { ...service, name: trimmedName, price: parsedPrice, durationMinutes: parsedDurationMinutes, downpaymentPercentage: parsedDownpaymentPercentage, enabled: editingServiceEnabled }
               : service,
           )
           .sort((a, b) => a.name.localeCompare(b.name)),
@@ -315,6 +327,41 @@ export default function AdminServicesManager({ branches }: Props) {
       toast.success("Service updated.");
     } catch (caughtError) {
       const nextError = caughtError instanceof Error ? caughtError.message : "Failed to update service.";
+      toast.error(nextError);
+    } finally {
+      setBusyServiceId(null);
+    }
+  };
+
+  const toggleServiceEnabled = async (service: ServiceRow) => {
+    const branchId = selectedBranchId ?? "";
+
+    if (!branchId) {
+      toast.error("Select a branch first.");
+      return;
+    }
+
+    setBusyServiceId(service.id);
+    try {
+      const response = await fetch(`/api/services/${service.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branchId, enabled: !service.enabled }),
+      });
+      const body = await parseJson<{ ok?: boolean; error?: string }>(response);
+
+      if (!response.ok || !body.ok) {
+        throw new Error(body.error ?? "Failed to update service availability.");
+      }
+
+      setServices((current) =>
+        current
+          .map((row) => (row.id === service.id ? { ...row, enabled: !service.enabled } : row))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      toast.success(service.enabled ? "Service disabled." : "Service enabled.");
+    } catch (caughtError) {
+      const nextError = caughtError instanceof Error ? caughtError.message : "Failed to update service availability.";
       toast.error(nextError);
     } finally {
       setBusyServiceId(null);
@@ -520,6 +567,18 @@ export default function AdminServicesManager({ branches }: Props) {
               return (
                 <article key={service.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <p className="text-lg font-semibold text-slate-900">{service.name}</p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
+                      <p className="text-sm text-slate-600">{formatStatus(service.enabled)}</p>
+                    </div>
+                    <Switch
+                      checked={service.enabled}
+                      onCheckedChange={() => toggleServiceEnabled(service)}
+                      disabled={isBusy}
+                      aria-label={`${service.enabled ? "Disable" : "Enable"} ${service.name}`}
+                    />
+                  </div>
                   <p className="mt-1 text-sm text-slate-600">{formatPrice(service.price)}</p>
                   <p className="mt-1 text-sm text-slate-600">{formatDuration(service.durationMinutes)}</p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
@@ -541,6 +600,7 @@ export default function AdminServicesManager({ branches }: Props) {
           <TableHeader>
             <TableRow>
               <TableHead>Service</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Price</TableHead>
               <TableHead>Length</TableHead>
               <TableHead className="text-right">Actions</TableHead>
@@ -549,7 +609,7 @@ export default function AdminServicesManager({ branches }: Props) {
           <TableBody>
             {isLoadingServices ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-slate-500">
+                <TableCell colSpan={5} className="text-center text-slate-500">
                   Loading services...
                 </TableCell>
               </TableRow>
@@ -557,7 +617,7 @@ export default function AdminServicesManager({ branches }: Props) {
 
             {!isLoadingServices && services.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-slate-500">
+                <TableCell colSpan={5} className="text-center text-slate-500">
                   No services for this branch yet.
                 </TableCell>
               </TableRow>
@@ -569,6 +629,17 @@ export default function AdminServicesManager({ branches }: Props) {
                   return (
                     <TableRow key={service.id}>
                       <TableCell className="font-medium">{service.name}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <Switch
+                            checked={service.enabled}
+                            onCheckedChange={() => toggleServiceEnabled(service)}
+                            disabled={isBusy}
+                            aria-label={`${service.enabled ? "Disable" : "Enable"} ${service.name}`}
+                          />
+                          <span className="text-sm text-slate-600">{formatStatus(service.enabled)}</span>
+                        </div>
+                      </TableCell>
                       <TableCell>{formatPrice(service.price)}</TableCell>
                       <TableCell>{formatDuration(service.durationMinutes)}</TableCell>
                       <TableCell>
@@ -644,6 +715,19 @@ export default function AdminServicesManager({ branches }: Props) {
                 value={editingServiceDownpayment}
                 onChange={(event) => setEditingServiceDownpayment(event.target.value)}
                 disabled={busyServiceId === selectedService?.id}
+              />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3">
+              <div className="space-y-1">
+                <Label htmlFor="edit-service-enabled">Service Status</Label>
+                <p className="text-sm text-slate-500">Toggle whether this service can be booked.</p>
+              </div>
+              <Switch
+                id="edit-service-enabled"
+                checked={editingServiceEnabled}
+                onCheckedChange={setEditingServiceEnabled}
+                disabled={busyServiceId === selectedService?.id}
+                aria-label="Toggle service availability"
               />
             </div>
           </div>

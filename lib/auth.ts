@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { ObjectId } from "mongodb";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+import { getDb } from "./db";
 import type { UserSession } from "./types";
 
 const AUTH_COOKIE = "opticsmile_auth";
@@ -29,17 +31,41 @@ export function verifySessionToken(token: string): UserSession | null {
   }
 }
 
-export async function getSession() {
+export async function getSessionState(): Promise<{ session: UserSession | null; disabled: boolean }> {
   const cookieStore = await cookies();
   const token = cookieStore.get(AUTH_COOKIE)?.value;
   if (!token) {
-    return null;
+    return { session: null, disabled: false };
   }
-  return verifySessionToken(token);
+
+  const session = verifySessionToken(token);
+  if (!session) {
+    return { session: null, disabled: false };
+  }
+
+  const db = await getDb();
+  const user = await db.collection("users").findOne(
+    { _id: new ObjectId(session.id) },
+    { projection: { disabled: 1 } },
+  );
+
+  if (!user || user.disabled === true) {
+    return { session: null, disabled: true };
+  }
+
+  return { session, disabled: false };
+}
+
+export async function getSession() {
+  const { session } = await getSessionState();
+  return session;
 }
 
 export async function getSessionOrRedirect() {
-  const session = await getSession();
+  const { session, disabled } = await getSessionState();
+  if (disabled) {
+    redirect("/account-disabled");
+  }
   if (!session) {
     redirect("/login");
   }

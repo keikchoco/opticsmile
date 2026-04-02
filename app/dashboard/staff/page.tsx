@@ -13,7 +13,7 @@ import AdminUsersManager from "@/components/dashboard/AdminUsersManager";
 
 export default async function StaffHomePage() {
   const session = await getSessionOrRedirect();
-  if (session.role !== "staff") {
+  if (!session || session.role !== "staff") {
     return <p className="text-red-600">Forbidden</p>;
   }
 
@@ -32,7 +32,7 @@ export default async function StaffHomePage() {
     branchesAll(),
     appointmentsForBranch(session.branchId),
     patientsForBranch(session.branchId),
-    servicesForBranch(session.branchId),
+    servicesForBranch(session.branchId, { includeDisabled: true }),
     usersForBranch(session.branchId),
   ]);
 
@@ -117,6 +117,8 @@ export default async function StaffHomePage() {
           branches={activeBranch ? [{ id: activeBranch.id, name: activeBranch.name }] : []}
           allowedRoles={["patient", "dentist", "staff"]}
           fixedBranchId={session.branchId}
+          currentUserId={session.id}
+          currentUserRole={session.role}
         />
       </section>
     </div>

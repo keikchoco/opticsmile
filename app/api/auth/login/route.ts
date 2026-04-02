@@ -17,6 +17,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
+    if ("disabled" in user) {
+      return NextResponse.json(
+        { error: "Your account is disabled. Please contact the clinic.", code: "ACCOUNT_DISABLED" },
+        { status: 403 },
+      );
+    }
+
     const token = signSessionToken(user);
     const res = NextResponse.json({ ok: true, role: user.role });
     res.cookies.set(authCookieName(), token, {

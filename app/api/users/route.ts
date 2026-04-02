@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { ObjectId } from "mongodb";
 import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import type { Role } from "@/lib/types";
+import { canManageRole, type Role } from "@/lib/types";
 
 const allowedRoles: Role[] = ["patient", "dentist", "staff", "admin"];
 
@@ -44,6 +44,7 @@ export async function GET() {
     role: String(user.role ?? "patient"),
     phone: String(user.phone ?? ""),
     branchId: user.branch_id instanceof ObjectId ? user.branch_id.toHexString() : null,
+    disabled: user.disabled === true,
   }));
 
   return NextResponse.json(users);
@@ -80,6 +81,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Staff cannot create admin users." }, { status: 403 });
   }
 
+  if (!canManageRole(session.role, role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   const effectiveBranchId = session.role === "staff" ? session.branchId : branchIdRaw;
   const branchObjectId = asObjectId(effectiveBranchId);
   if (effectiveBranchId && !branchObjectId) {
@@ -106,6 +111,7 @@ export async function POST(req: Request) {
     role,
     phone,
     branch_id: branchObjectId,
+    disabled: false,
   });
 
   return NextResponse.json({ ok: true, id: result.insertedId.toHexString() });

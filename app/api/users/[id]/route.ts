@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { ObjectId } from "mongodb";
 import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import type { Role } from "@/lib/types";
+import { canManageRole, type Role } from "@/lib/types";
 
 const allowedRoles: Role[] = ["patient", "dentist", "staff", "admin"];
 
@@ -41,6 +41,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   const phone = String(body?.phone ?? "").trim();
   const branchIdRaw = body?.branchId ? String(body.branchId).trim() : null;
   const password = body?.password ? String(body.password).trim() : "";
+  const disabled = typeof body?.disabled === "boolean" ? body.disabled : undefined;
 
   if (!name || !email) {
     return NextResponse.json({ error: "Name and email are required." }, { status: 400 });
@@ -52,6 +53,10 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
   if (session.role === "staff" && role === "admin") {
     return NextResponse.json({ error: "Staff cannot assign admin role." }, { status: 403 });
+  }
+
+  if (!canManageRole(session.role, role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   if (password && password.length < 8) {
@@ -78,6 +83,10 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   }
 
   const existingRole = String(existingUser.role ?? "") as Role;
+
+  if (!canManageRole(session.role, existingRole)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   if (session.role === "staff") {
     const existingBranchId =
@@ -114,6 +123,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     role: Role;
     phone: string;
     branch_id: ObjectId | null;
+    disabled?: boolean;
     password?: string;
   } = {
     name,
@@ -122,6 +132,13 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     phone,
     branch_id: branchObjectId,
   };
+
+  if (disabled !== undefined) {
+    if (session.id === userId && disabled === true) {
+      return NextResponse.json({ error: "You cannot disable your own account." }, { status: 400 });
+    }
+    updatePayload.disabled = disabled;
+  }
 
   if (password) {
     updatePayload.password = await bcrypt.hash(password, 10);
@@ -162,6 +179,10 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   }
 
   const existingRole = String(existingUser.role ?? "");
+
+  if (!canManageRole(session.role, existingRole as Role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   if (session.role === "staff") {
     const existingBranchId =
       existingUser.branch_id instanceof ObjectId ? existingUser.branch_id.toHexString() : null;

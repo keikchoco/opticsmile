@@ -9,7 +9,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   }
 
   const { id } = await context.params;
+  const { searchParams } = new URL(_req.url);
   const branchId = String(id).trim();
+  const includeDisabled = searchParams.get("includeDisabled") === "true";
 
   if (!branchId) {
     return NextResponse.json({ error: "Invalid branch ID" }, { status: 400 });
@@ -20,7 +22,7 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
   }
 
   try {
-    const services = await servicesForBranch(branchId);
+    const services = await servicesForBranch(branchId, { includeDisabled });
     return NextResponse.json(services);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to fetch services";

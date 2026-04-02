@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { deleteServiceForBranch, updateServiceForBranch } from "@/lib/queries";
+import { deleteServiceForBranch, setServiceEnabledForBranch, updateServiceForBranch } from "@/lib/queries";
 
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
@@ -17,6 +17,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   const price = Number(body?.price ?? 0);
   const durationMinutes = Number(body?.durationMinutes ?? 30);
   const downpaymentPercentage = Number(body?.downpaymentPercentage ?? 50);
+  const enabled = typeof body?.enabled === "boolean" ? body.enabled : undefined;
 
   if (!serviceId) {
     return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
@@ -52,7 +53,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   }
 
   try {
-    const updated = await updateServiceForBranch(serviceId, { branchId, name, price, durationMinutes, downpaymentPercentage });
+    const updated = await updateServiceForBranch(serviceId, { branchId, name, price, durationMinutes, downpaymentPercentage, enabled });
     if (!updated) {
       return NextResponse.json({ error: "Service not found." }, { status: 404 });
     }
@@ -99,6 +100,51 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete service.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await getSession();
+  if (!session || (session.role !== "admin" && session.role !== "staff")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+  const serviceId = String(id).trim();
+  const body = await req.json().catch(() => null);
+  const branchId = String(body?.branchId ?? "").trim();
+  const enabled = body?.enabled;
+
+  if (!serviceId) {
+    return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
+  }
+
+  if (!branchId) {
+    return NextResponse.json({ error: "branchId is required." }, { status: 400 });
+  }
+
+  if (typeof enabled !== "boolean") {
+    return NextResponse.json({ error: "enabled must be a boolean." }, { status: 400 });
+  }
+
+  if (session.role === "staff") {
+    if (!session.branchId) {
+      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+    }
+    if (branchId !== session.branchId) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  }
+
+  try {
+    const updated = await setServiceEnabledForBranch(serviceId, branchId, enabled);
+    if (!updated) {
+      return NextResponse.json({ error: "Service not found." }, { status: 404 });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to update service.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

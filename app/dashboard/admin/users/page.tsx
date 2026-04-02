@@ -12,6 +12,7 @@ type UserRow = {
   role: Role;
   phone: string;
   branchId: string | null;
+  disabled: boolean;
 };
 
 export default async function AdminUsersPage() {
@@ -33,6 +34,7 @@ export default async function AdminUsersPage() {
     role: (String(user.role ?? "patient") as Role),
     phone: String(user.phone ?? ""),
     branchId: user.branch_id instanceof ObjectId ? user.branch_id.toHexString() : null,
+    disabled: user.disabled === true,
   }));
 
   return (
@@ -48,6 +50,8 @@ export default async function AdminUsersPage() {
         <AdminUsersManager
           initialUsers={users}
           branches={branches.map((branch) => ({ id: branch.id, name: branch.name }))}
+          currentUserId={session.id}
+          currentUserRole={session.role}
         />
       </div>
     </div>

@@ -10,6 +10,7 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const requestedBranchId = String(searchParams.get("branchId") ?? "").trim();
+  const includeDisabled = searchParams.get("includeDisabled") === "true" && (session.role === "admin" || session.role === "staff");
 
   const branchId = (() => {
     if (session.role === "staff") {
@@ -31,7 +32,7 @@ export async function GET(req: Request) {
     }
   }
 
-  const services = await servicesForBranch(branchId);
+  const services = await servicesForBranch(branchId, { includeDisabled });
   return NextResponse.json(services);
 }
 

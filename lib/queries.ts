@@ -248,10 +248,17 @@ export async function findUserByEmail(email: string) {
   return db.collection("users").findOne({ email });
 }
 
-export async function loginUser(email: string, password: string): Promise<UserSession | null> {
+export async function loginUser(
+  email: string,
+  password: string,
+): Promise<UserSession | { disabled: true } | null> {
   const user = await findUserByEmail(email);
   if (!user) {
     return null;
+  }
+
+  if (user.disabled === true) {
+    return { disabled: true };
   }
 
   const ok = await bcrypt.compare(password, user.password);
@@ -435,12 +442,14 @@ export async function deleteBranch(branchId: string, deletedBy?: string) {
   return result.matchedCount > 0;
 }
 
-export async function servicesForBranch(branchId: string) {
+export async function servicesForBranch(branchId: string, options?: { includeDisabled?: boolean }) {
   const db = await getDb();
   const branchObjectId = asObjectId(branchId);
   if (!branchObjectId) {
     return [];
   }
+
+  const includeDisabled = options?.includeDisabled === true;
 
   const rows = await db
     .collection("services")
@@ -449,20 +458,22 @@ export async function servicesForBranch(branchId: string) {
         branch_id: { $in: [branchObjectId, branchId] },
         deleted_at: { $exists: false },
         permanently_deleted: { $ne: true },
+        ...(includeDisabled ? {} : { enabled: { $ne: false } }),
       },
-      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1 } },
+      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1, enabled: 1 } },
     )
     .sort({ name: 1 })
     .toArray();
 
   return rows.map((row) => {
-    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number; downpayment_percentage?: number });
+    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number; downpayment_percentage?: number; enabled?: boolean });
     return {
       ...mapped,
       name: String((row as { name?: string }).name ?? ""),
       price: toNumber((row as { price?: number }).price),
       durationMinutes: toNumber((row as { duration_minutes?: number }).duration_minutes ?? 30),
       downpaymentPercentage: toNumber((row as { downpayment_percentage?: number }).downpayment_percentage ?? 50),
+      enabled: (row as { enabled?: boolean }).enabled !== false,
     };
   });
 }
@@ -522,13 +533,14 @@ export async function createServiceForBranch(input: {
     price: normalizedPrice,
     duration_minutes: normalizedDurationMinutes,
     downpayment_percentage: normalizedDownpaymentPercentage,
+    enabled: true,
   });
   return result.insertedId.toHexString();
 }
 
 export async function updateServiceForBranch(
   serviceId: string,
-  input: { branchId: string; name: string; price: number; durationMinutes: number; downpaymentPercentage?: number },
+  input: { branchId: string; name: string; price: number; durationMinutes: number; downpaymentPercentage?: number; enabled?: boolean },
 ) {
   const db = await getDb();
   const serviceObjectId = asObjectId(serviceId);
@@ -537,6 +549,7 @@ export async function updateServiceForBranch(
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
   const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
+  const normalizedEnabled = input.enabled === undefined ? undefined : Boolean(input.enabled);
 
   if (!serviceObjectId) {
     throw new Error("Invalid service ID.");
@@ -585,7 +598,35 @@ export async function updateServiceForBranch(
         price: normalizedPrice,
         duration_minutes: normalizedDurationMinutes,
         downpayment_percentage: normalizedDownpaymentPercentage,
+        ...(normalizedEnabled === undefined ? {} : { enabled: normalizedEnabled }),
       },
+    },
+  );
+
+  return result.matchedCount > 0;
+}
+
+export async function setServiceEnabledForBranch(serviceId: string, branchId: string, enabled: boolean) {
+  const db = await getDb();
+  const serviceObjectId = asObjectId(serviceId);
+  const branchObjectId = asObjectId(branchId);
+
+  if (!serviceObjectId) {
+    throw new Error("Invalid service ID.");
+  }
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  const result = await db.collection("services").updateOne(
+    {
+      _id: serviceObjectId,
+      branch_id: { $in: [branchObjectId, branchId] },
+      deleted_at: { $exists: false },
+    },
+    {
+      $set: { enabled: Boolean(enabled) },
     },
   );
 
@@ -660,7 +701,8 @@ export async function allDentists() {
   return rows.map((row) => {
     const mapped = mapId(row as { _id: ObjectId; name: string; branch_id?: ObjectId | null });
     return {
-      ...mapped,
+      id: mapped.id,
+      name: mapped.name,
       branch_id: objectIdOrNull((row as { branch_id?: ObjectId | null }).branch_id ?? null),
     };
   });
@@ -677,7 +719,7 @@ export async function usersForBranch(branchId: string) {
     .collection("users")
     .find(
       { branch_id: { $in: [branchObjectId, branchId] } },
-      { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1 } },
+      { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1, disabled: 1 } },
     )
     .sort({ name: 1 })
     .toArray();
@@ -691,15 +733,17 @@ export async function usersForBranch(branchId: string) {
         role?: Role;
         phone?: string;
         branch_id?: ObjectId | null;
+        disabled?: boolean;
       },
     );
     return {
-      ...mapped,
+      id: mapped.id,
       name: String((row as { name?: string }).name ?? ""),
       email: String((row as { email?: string }).email ?? ""),
       role: String((row as { role?: string }).role ?? "patient") as Role,
       phone: String((row as { phone?: string }).phone ?? ""),
       branchId: objectIdOrNull((row as { branch_id?: ObjectId | null }).branch_id ?? null),
+      disabled: (row as { disabled?: boolean }).disabled === true,
     };
   });
 }
@@ -781,8 +825,8 @@ export async function createAppointment(input: {
   }
 
   const serviceDoc = await db.collection("services").findOne(
-    { _id: serviceId, branch_id: branchId },
-    { projection: { duration_minutes: 1 } },
+    { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
+    { projection: { duration_minutes: 1, enabled: 1 } },
   );
 
   if (!serviceDoc) {
@@ -903,8 +947,8 @@ export async function availableSlotsForDentistByDate(input: {
   }
 
   const serviceDoc = await db.collection("services").findOne(
-    { _id: serviceId, branch_id: branchId },
-    { projection: { duration_minutes: 1 } },
+    { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
+    { projection: { duration_minutes: 1, enabled: 1 } },
   );
 
   if (!serviceDoc) {
