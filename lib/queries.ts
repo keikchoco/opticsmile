@@ -444,10 +444,18 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
       overrideCloseMinutes !== null &&
       overrideCloseMinutes - overrideOpenMinutes >= 30;
 
+    if (hasValidOverrideHours && override.openingTime && override.closingTime) {
+      return {
+        isOpen: true,
+        openingTime: override.openingTime,
+        closingTime: override.closingTime,
+      };
+    }
+
     return {
       isOpen: true,
-      openingTime: hasValidOverrideHours ? override.openingTime : schedule.openingTime,
-      closingTime: hasValidOverrideHours ? override.closingTime : schedule.closingTime,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
     };
   }
 
@@ -1767,7 +1775,6 @@ export async function appointmentsForPatient(patientId: string) {
       service_id?: ObjectId;
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
-      service_doc?: Array<{ name?: string; price?: number }>;
       service_doc?: Array<{
         name?: string;
         price?: number;

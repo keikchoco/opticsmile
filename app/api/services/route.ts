@@ -51,11 +51,14 @@ export async function POST(req: Request) {
   const isPackage = body?.isPackage === true;
   const packageItems = Array.isArray(body?.packageItems)
     ? body.packageItems
-        .map((item) => ({
-          serviceId: String(item?.serviceId ?? "").trim(),
-          intervalDays: Number(item?.intervalDays ?? 0),
-        }))
-        .filter((item) => item.serviceId)
+        .map((item: unknown) => {
+          const value = item as { serviceId?: unknown; intervalDays?: unknown };
+          return {
+            serviceId: String(value?.serviceId ?? "").trim(),
+            intervalDays: Number(value?.intervalDays ?? 0),
+          };
+        })
+        .filter((item: { serviceId: string; intervalDays: number }) => item.serviceId)
     : [];
   const packagePriceOverride =
     body?.packagePriceOverride === null || body?.packagePriceOverride === undefined || body?.packagePriceOverride === ""
