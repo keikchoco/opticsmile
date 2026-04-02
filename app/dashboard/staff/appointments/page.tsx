@@ -13,13 +13,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ComboBox } from "@/components/ui/combobox";
-import { HandCoins, Pencil, Plus } from "lucide-react";
+import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
+import { HandCoins, Pencil, Plus, CalendarPlus } from "lucide-react";
 
 type Appointment = {
   id: string;
   patient: string;
+  patient_id?: string | null;
   dentist: string | null;
   dentist_id: string | null;
+  branch_id?: string | null;
   appointment_date: string;
   status: string;
   payment_status?: "unpaid" | "partial" | "paid";
@@ -121,6 +124,7 @@ export default function StaffAppointmentsPage() {
   const [onsiteDiscountValue, setOnsiteDiscountValue] = useState("");
   const [onsiteDiscountReason, setOnsiteDiscountReason] = useState("");
   const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
+  const [extendAppointment, setExtendAppointment] = useState<Appointment | null>(null);
   const [createForm, setCreateForm] = useState({
     patientId: "",
     dentistId: "",
@@ -708,6 +712,15 @@ export default function StaffAppointmentsPage() {
                   <Pencil className="mr-1 h-4 w-4" />
                   Edit Statuses
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setExtendAppointment(row)}
+                  disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+                >
+                  <CalendarPlus className="mr-1 h-4 w-4" />
+                  Request Follow-up
+                </Button>
                 {Number(row.outstanding_amount ?? 0) > 0 ? (
                   <Button
                     size="sm"
@@ -816,6 +829,16 @@ export default function StaffAppointmentsPage() {
                           <HandCoins className="h-4 w-4" />
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setExtendAppointment(row)}
+                        className="rounded p-1.5 text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        title="Request follow-up"
+                        aria-label="Request follow-up"
+                        disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+                      >
+                        <CalendarPlus className="h-4 w-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => openEditModal(row)}
@@ -951,6 +974,30 @@ export default function StaffAppointmentsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <ExtendAppointmentDialog
+          open={Boolean(extendAppointment)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setExtendAppointment(null);
+            }
+          }}
+          appointment={
+            extendAppointment && extendAppointment.patient_id && extendAppointment.branch_id && extendAppointment.dentist_id
+              ? {
+                  id: extendAppointment.id,
+                  patientName: extendAppointment.patient,
+                  patientId: extendAppointment.patient_id,
+                  branchId: extendAppointment.branch_id,
+                  dentistId: extendAppointment.dentist_id,
+                }
+              : null
+          }
+          onRequested={() => {
+            toast.success("Follow-up booking request sent.");
+            setExtendAppointment(null);
+          }}
+        />
 
         <Dialog open={Boolean(onsitePaymentRow)} onOpenChange={(open) => !open && setOnsitePaymentRow(null)}>
           <DialogContent className="max-w-md">

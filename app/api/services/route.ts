@@ -4,7 +4,7 @@ import { createServiceForBranch, servicesForBranch } from "@/lib/queries";
 
 export async function GET(req: Request) {
   const session = await getSession();
-  if (!session || (session.role !== "admin" && session.role !== "staff" && session.role !== "patient")) {
+  if (!session || (session.role !== "admin" && session.role !== "staff" && session.role !== "patient" && session.role !== "dentist")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const includeDisabled = searchParams.get("includeDisabled") === "true" && (session.role === "admin" || session.role === "staff");
 
   const branchId = (() => {
-    if (session.role === "staff") {
+    if (session.role === "staff" || session.role === "dentist") {
       return requestedBranchId || session.branchId || "";
     }
     return requestedBranchId;
@@ -23,9 +23,9 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
   }
 
-  if (session.role === "staff") {
+  if (session.role === "staff" || session.role === "dentist") {
     if (!session.branchId) {
-      return NextResponse.json({ error: "Staff account has no assigned branch." }, { status: 403 });
+      return NextResponse.json({ error: "Account has no assigned branch." }, { status: 403 });
     }
     if (branchId !== session.branchId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

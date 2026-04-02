@@ -13,8 +13,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ComboBox } from "@/components/ui/combobox";
+import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, HandCoins } from "lucide-react";
+import { Pencil, Trash2, Plus, HandCoins, CalendarPlus } from "lucide-react";
 
 type BranchRow = { id: string; name: string };
 type DentistRow = { id: string; name: string };
@@ -27,8 +28,11 @@ type AppointmentRow = {
   appointment_date: string;
   status: "pending" | "confirmed" | "completed" | "cancelled";
   patient: string | null;
+  patient_id?: string | null;
   dentist: string | null;
+  dentist_id?: string | null;
   branch: string | null;
+  branch_id?: string | null;
   payment_status?: "unpaid" | "partial" | "paid";
   payment_status_overridden?: boolean;
   paid_amount?: number;
@@ -137,6 +141,7 @@ export default function AdminAppointmentsManager() {
   const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [extendAppointment, setExtendAppointment] = useState<AppointmentRow | null>(null);
   const [branches, setBranches] = useState<BranchRow[]>([]);
   const [dentists, setDentists] = useState<DentistRow[]>([]);
   const [services, setServices] = useState<ServiceRow[]>([]);
@@ -825,6 +830,20 @@ export default function AdminAppointmentsManager() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setExtendAppointment(appointment)}
+                        className="rounded p-1.5 text-indigo-700 hover:bg-indigo-50"
+                        title="Extend appointment"
+                        disabled={
+                          !appointment.patient_id ||
+                          !appointment.branch_id ||
+                          !appointment.dentist_id ||
+                          appointment.status === "cancelled"
+                        }
+                      >
+                        <CalendarPlus className="h-4 w-4" />
+                      </button>
+
                       {Number(appointment.outstanding_amount ?? 0) > 0 ? (
                         <button
                           onClick={() => {
@@ -835,6 +854,33 @@ export default function AdminAppointmentsManager() {
                             setOnsiteDiscountValue(
                               hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
                             );
+
+                            <ExtendAppointmentDialog
+                              open={Boolean(extendAppointment)}
+                              onOpenChange={(open) => {
+                                if (!open) {
+                                  setExtendAppointment(null);
+                                }
+                              }}
+                              appointment={
+                                extendAppointment &&
+                                extendAppointment.patient_id &&
+                                extendAppointment.branch_id &&
+                                extendAppointment.dentist_id
+                                  ? {
+                                      id: extendAppointment.id,
+                                      patientName: extendAppointment.patient ?? "Patient",
+                                      patientId: extendAppointment.patient_id,
+                                      branchId: extendAppointment.branch_id,
+                                      dentistId: extendAppointment.dentist_id,
+                                    }
+                                  : null
+                              }
+                              onRequested={() => {
+                                toast.success("Follow-up booking request sent.");
+                                setExtendAppointment(null);
+                              }}
+                            />
                             setOnsiteDiscountReason(String(appointment.discount_reason ?? ""));
                           }}
                           className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50"

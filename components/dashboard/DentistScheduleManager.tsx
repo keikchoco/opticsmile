@@ -2,10 +2,15 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { CalendarPlus } from "lucide-react";
+import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 
 type Appointment = {
   id: string;
   patient: string | null;
+  patient_id?: string | null;
+  dentist_id?: string | null;
+  branch_id?: string | null;
   appointment_date: string;
   status: string;
   branch: string | null;
@@ -16,6 +21,7 @@ type ScheduleFilter = "all" | "today" | "upcoming" | "completed" | "cancelled";
 export default function DentistScheduleManager({ initialRows }: { initialRows: Appointment[] }) {
   const [rows, setRows] = useState(initialRows);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [extendAppointment, setExtendAppointment] = useState<Appointment | null>(null);
   const [activeFilter, setActiveFilter] = useState<ScheduleFilter>("all");
   const router = useRouter();
 
@@ -117,6 +123,15 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
             <p className="mt-1 text-sm text-slate-500">Branch: {row.branch ?? "N/A"}</p>
             <p className="mt-2 text-sm">Status: <span className="capitalize">{row.status}</span></p>
             <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded border border-indigo-300 px-3 py-1 text-sm text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                onClick={() => setExtendAppointment(row)}
+                disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+              >
+                <CalendarPlus className="h-4 w-4" />
+                Request Follow-up
+              </button>
               {["confirmed", "completed", "cancelled"].map((status) => (
                 <button
                   key={status}
@@ -131,6 +146,30 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
           </article>
         ))}
       </div>
+
+      <ExtendAppointmentDialog
+        open={Boolean(extendAppointment)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setExtendAppointment(null);
+          }
+        }}
+        appointment={
+          extendAppointment && extendAppointment.patient_id && extendAppointment.branch_id && extendAppointment.dentist_id
+            ? {
+                id: extendAppointment.id,
+                patientName: extendAppointment.patient ?? "Patient",
+                patientId: extendAppointment.patient_id,
+                branchId: extendAppointment.branch_id,
+                dentistId: extendAppointment.dentist_id,
+              }
+            : null
+        }
+        onRequested={() => {
+          setExtendAppointment(null);
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

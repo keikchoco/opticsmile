@@ -1,0 +1,438 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+type AppointmentRow = {
+  id: string;
+  appointment_date: string;
+  status: string;
+  payment_status: "unpaid" | "partial" | "paid";
+  outstanding_amount?: number;
+  paid_amount?: number;
+  dentist: string | null;
+  branch: string | null;
+  service_name: string | null;
+  dentist_id?: string | null;
+  branch_id?: string | null;
+  service_id?: string | null;
+};
+
+type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "unavailable" };
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function toDisplaySlot(slot: string) {
+  const date = new Date(slot);
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function getTodayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function statusClass(status: string) {
+  if (status === "confirmed") return "bg-emerald-100 text-emerald-700";
+  if (status === "completed") return "bg-blue-100 text-blue-700";
+  if (status === "cancelled") return "bg-rose-100 text-rose-700";
+  return "bg-amber-100 text-amber-700";
+}
+
+function paymentStatusClass(status: string) {
+  if (status === "paid") return "bg-emerald-100 text-emerald-700";
+  if (status === "partial") return "bg-amber-100 text-amber-700";
+  return "bg-rose-100 text-rose-700";
+}
+
+export default function PatientAppointmentsTable({ appointments }: { appointments: AppointmentRow[] }) {
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelRow, setCancelRow] = useState<AppointmentRow | null>(null);
+  const [moveRow, setMoveRow] = useState<AppointmentRow | null>(null);
+  const [moveDate, setMoveDate] = useState(getTodayIso());
+  const [slots, setSlots] = useState<SlotOption[]>([]);
+  const [selectedSlot, setSelectedSlot] = useState("");
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
+
+  const unpaidAndOpenSet = useMemo(
+    () =>
+      new Set(
+        appointments
+          .filter((row) => row.payment_status === "unpaid" && row.status !== "cancelled" && row.status !== "completed")
+          .map((row) => row.id),
+      ),
+    [appointments],
+  );
+  const hasAvailableSlot = slots.some((slot) => slot.status === "available");
+  const slotDisabled = !moveDate || isLoadingSlots || !hasAvailableSlot;
+
+  async function cancelAppointment(appointmentId: string) {
+    setBusyId(appointmentId);
+    try {
+      const response = await fetch(`/api/appointments/${appointmentId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patientAction: "cancel" }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(body.error ?? "Failed to cancel appointment.");
+      }
+      toast.success("Appointment cancelled.");
+      setCancelRow(null);
+      router.refresh();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to cancel appointment.";
+      toast.error(message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function loadSlots() {
+    if (!moveRow?.dentist_id || !moveRow?.branch_id || !moveRow?.service_id || !moveDate) {
+      setSlots([]);
+      return;
+    }
+
+    setIsLoadingSlots(true);
+    try {
+      const response = await fetch(
+        `/api/appointments/slots?dentistId=${encodeURIComponent(moveRow.dentist_id)}&branchId=${encodeURIComponent(moveRow.branch_id)}&serviceId=${encodeURIComponent(moveRow.service_id)}&date=${encodeURIComponent(moveDate)}`,
+      );
+      const body = (await response.json().catch(() => [])) as Array<string | SlotOption> | { error?: string };
+      if (!response.ok || !Array.isArray(body)) {
+        const message = !Array.isArray(body) ? body.error : undefined;
+        throw new Error(message ?? "Failed to load slots.");
+      }
+
+      const mapped = body
+        .map((entry) => {
+          if (typeof entry === "string") {
+            return { slot: entry, status: "available" as const };
+          }
+          if (!entry || typeof entry.slot !== "string") {
+            return null;
+          }
+          if (
+            entry.status !== "available" &&
+            entry.status !== "booked" &&
+            entry.status !== "overlap" &&
+            entry.status !== "unavailable"
+          ) {
+            return null;
+          }
+          return { slot: entry.slot, status: entry.status };
+        })
+        .filter((slot): slot is SlotOption => Boolean(slot));
+
+      setSlots(mapped);
+      setSelectedSlot("");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load slots.";
+      toast.error(message);
+      setSlots([]);
+      setSelectedSlot("");
+    } finally {
+      setIsLoadingSlots(false);
+    }
+  }
+
+  async function moveAppointment() {
+    if (!moveRow || !selectedSlot) {
+      toast.error("Select a new time slot.");
+      return;
+    }
+
+    setBusyId(moveRow.id);
+    try {
+      const response = await fetch(`/api/appointments/${moveRow.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patientAction: "reschedule", rescheduleDate: selectedSlot }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(body.error ?? "Failed to move appointment.");
+      }
+      toast.success("Appointment moved.");
+      setMoveRow(null);
+      setSlots([]);
+      setSelectedSlot("");
+      router.refresh();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to move appointment.";
+      toast.error(message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <>
+      <Table>
+        <TableHeader>
+          <TableRow className="bg-slate-50">
+            <TableHead>Date</TableHead>
+            <TableHead>Branch</TableHead>
+            <TableHead>Dentist</TableHead>
+            <TableHead>Service</TableHead>
+            <TableHead>Appointment Status</TableHead>
+            <TableHead>Payment Status</TableHead>
+            <TableHead className="text-right">Paid</TableHead>
+            <TableHead className="text-right">Balance</TableHead>
+            <TableHead className="text-center">Payment</TableHead>
+            <TableHead className="text-center">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {appointments.map((appointment) => {
+            const canManage = unpaidAndOpenSet.has(appointment.id);
+
+            return (
+              <TableRow key={appointment.id}>
+                <TableCell className="font-medium text-slate-900">{formatDate(appointment.appointment_date)}</TableCell>
+                <TableCell>{appointment.branch ?? "Unknown Branch"}</TableCell>
+                <TableCell>{appointment.dentist ?? "Unassigned Dentist"}</TableCell>
+                <TableCell>{appointment.service_name ?? "Unknown Service"}</TableCell>
+                <TableCell>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
+                    {appointment.status}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${paymentStatusClass(appointment.payment_status)}`}>
+                    {appointment.payment_status}
+                  </span>
+                </TableCell>
+                <TableCell className="text-right">{formatCurrency(Number(appointment.paid_amount ?? 0))}</TableCell>
+                <TableCell className="text-right font-medium text-slate-900">
+                  {formatCurrency(Number(appointment.outstanding_amount ?? 0))}
+                </TableCell>
+                <TableCell className="text-center">
+                  {appointment.status === "cancelled" ? (
+                    <span className="text-xs font-medium text-slate-400">Cancelled</span>
+                  ) : appointment.payment_status === "unpaid" ? (
+                    <Link
+                      href={`/dashboard/patient/billing?appointmentId=${encodeURIComponent(appointment.id)}`}
+                      className="inline-flex rounded-md border border-[#1a73e8] px-3 py-1.5 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                    >
+                      Pay
+                    </Link>
+                  ) : appointment.payment_status === "partial" ? (
+                    <span className="text-xs font-medium text-amber-700">Partially Paid</span>
+                  ) : (
+                    <span className="text-xs font-medium text-slate-400">Paid</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-center">
+                  {canManage ? (
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoveRow(appointment);
+                          setMoveDate(getTodayIso());
+                          setSlots([]);
+                          setSelectedSlot("");
+                        }}
+                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        disabled={busyId === appointment.id || !appointment.dentist_id || !appointment.branch_id || !appointment.service_id}
+                      >
+                        Move
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCancelRow(appointment)}
+                        className="rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        disabled={busyId === appointment.id}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-slate-400">Unavailable</span>
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+
+      <Dialog open={Boolean(moveRow)} onOpenChange={(open) => !open && setMoveRow(null)}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Move Appointment</DialogTitle>
+            <DialogDescription>
+              Select a new date and time for your unpaid appointment.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="grid gap-2">
+              <label className="text-sm font-medium text-slate-700">Date</label>
+              <input
+                type="date"
+                min={getTodayIso()}
+                value={moveDate}
+                onChange={(event) => {
+                  setMoveDate(event.target.value);
+                  setSlots([]);
+                  setSelectedSlot("");
+                }}
+                className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+              />
+            </div>
+
+            <Button type="button" variant="outline" onClick={() => void loadSlots()} disabled={!moveDate || isLoadingSlots}>
+              {isLoadingSlots ? "Loading slots..." : "Load Available Times"}
+            </Button>
+
+            <div className="rounded-xl border border-[#dbe8f8] bg-[#fbfdff] p-4 shadow-sm">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-[#123e70]">Time Selection (30-minute intervals)</p>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 font-medium text-emerald-700">Open</span>
+                  <span className="rounded-full border border-red-200 bg-red-50 px-2 py-1 font-medium text-red-700">Booked</span>
+                  <span className="rounded-full border border-slate-300 bg-slate-200 px-2 py-1 font-medium text-slate-600">Blocked</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                {slots.length === 0 ? (
+                  <p className="col-span-full rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                    {isLoadingSlots
+                      ? "Loading available slots..."
+                      : moveDate
+                        ? "No time slots found for this date."
+                        : "Pick a date to load time options."}
+                  </p>
+                ) : (
+                  slots.map((slot) => {
+                    const isSelected = selectedSlot === slot.slot;
+                    const isDisabled = slot.status !== "available";
+                    const blockedReason = (() => {
+                      if (!isDisabled) {
+                        return "";
+                      }
+
+                      if (slot.status === "booked") {
+                        return "This slot is already booked.";
+                      }
+
+                      return "Not enough continuous time for this appointment service.";
+                    })();
+
+                    const buttonClass = isSelected
+                      ? "border-[#1a73e8] bg-[#1a73e8] text-white shadow-[0_0_0_2px_rgba(26,115,232,0.18)]"
+                      : slot.status === "booked"
+                        ? "cursor-not-allowed border-red-200 bg-red-100 text-red-700"
+                        : slot.status === "available"
+                          ? "border-[#cfe0f5] bg-white text-[#1f3d63] hover:-translate-y-[1px] hover:border-[#9fc0e8] hover:bg-[#f4f9ff]"
+                          : "cursor-not-allowed border-slate-300 bg-slate-300/60 text-slate-600 opacity-70";
+
+                    return (
+                      <div key={slot.slot} title={blockedReason || undefined} className={isDisabled ? "cursor-not-allowed" : undefined}>
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={() => setSelectedSlot(slot.slot)}
+                          className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition ${buttonClass}`}
+                        >
+                          {toDisplaySlot(slot.slot)}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {slotDisabled ? (
+                <p className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                  Select a different date to find open slots.
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setMoveRow(null)}>
+              Close
+            </Button>
+            <Button type="button" onClick={() => void moveAppointment()} disabled={!selectedSlot || (moveRow ? busyId === moveRow.id : false)}>
+              Move Appointment
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(cancelRow)} onOpenChange={(open) => !open && setCancelRow(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancel Appointment?</DialogTitle>
+            <DialogDescription>
+              This will cancel your unpaid appointment scheduled on {cancelRow ? formatDate(cancelRow.appointment_date) : ""}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCancelRow(null)}
+              disabled={cancelRow ? busyId === cancelRow.id : false}
+            >
+              Keep Appointment
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                if (cancelRow) {
+                  void cancelAppointment(cancelRow.id);
+                }
+              }}
+              disabled={cancelRow ? busyId === cancelRow.id : true}
+              className="bg-rose-600 text-white hover:bg-rose-700"
+            >
+              {cancelRow && busyId === cancelRow.id ? "Cancelling..." : "Yes, Cancel"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

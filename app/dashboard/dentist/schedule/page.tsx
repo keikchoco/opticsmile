@@ -5,6 +5,9 @@ import DentistScheduleManager from "../../../../components/dashboard/DentistSche
 type Appointment = {
   id: string;
   patient: string | null;
+  patient_id?: string | null;
+  dentist_id?: string | null;
+  branch_id?: string | null;
   appointment_date: string;
   status: string;
   branch: string | null;

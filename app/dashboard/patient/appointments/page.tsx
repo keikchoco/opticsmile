@@ -1,6 +1,7 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { appointmentsForPatient } from "@/lib/queries";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import PatientExtensionRequestsPanel from "@/components/dashboard/PatientExtensionRequestsPanel";
+import PatientAppointmentsTable from "@/components/dashboard/PatientAppointmentsTable";
 import Link from "next/link";
 
 type SearchParams = {
@@ -10,29 +11,6 @@ type SearchParams = {
 
 function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
-}
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 2,
-  }).format(value);
-}
-
-function formatDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return date.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 export default async function PatientAppointmentsPage({
@@ -58,25 +36,14 @@ export default async function PatientAppointmentsPage({
     return appointmentMatches && paymentMatches;
   });
 
-  const statusClass = (status: string) => {
-    if (status === "confirmed") return "bg-emerald-100 text-emerald-700";
-    if (status === "completed") return "bg-blue-100 text-blue-700";
-    if (status === "cancelled") return "bg-rose-100 text-rose-700";
-    return "bg-amber-100 text-amber-700";
-  };
-
-  const paymentStatusClass = (status: string) => {
-    if (status === "paid") return "bg-emerald-100 text-emerald-700";
-    if (status === "partial") return "bg-amber-100 text-amber-700";
-    return "bg-rose-100 text-rose-700";
-  };
-
   return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
         <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#5077a1]">Appointments</p>
         <h1 className="mt-2 text-2xl font-semibold text-[#123e70]">My Appointments</h1>
       </section>
+
+      <PatientExtensionRequestsPanel />
 
       <section className="rounded-xl border border-[#e7eef8] bg-white shadow-sm overflow-hidden">
         <div className="border-b border-[#e7eef8] p-5">
@@ -132,61 +99,7 @@ export default async function PatientAppointmentsPage({
           <div className="p-6 text-sm text-slate-500">
             No appointments match the selected filters.
           </div>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-slate-50">
-                <TableHead>Date</TableHead>
-                <TableHead>Branch</TableHead>
-                <TableHead>Dentist</TableHead>
-                <TableHead>Service</TableHead>
-                <TableHead>Appointment Status</TableHead>
-                <TableHead>Payment Status</TableHead>
-                <TableHead className="text-right">Paid</TableHead>
-                <TableHead className="text-right">Balance</TableHead>
-                <TableHead className="text-center">Payment</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredAppointments.map((appointment) => (
-                <TableRow key={appointment.id}>
-                  <TableCell className="font-medium text-slate-900">{formatDate(appointment.appointment_date)}</TableCell>
-                  <TableCell>{appointment.branch ?? "Unknown Branch"}</TableCell>
-                  <TableCell>{appointment.dentist ?? "Unassigned Dentist"}</TableCell>
-                  <TableCell>{appointment.service_name ?? "Unknown Service"}</TableCell>
-                  <TableCell>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
-                      {appointment.status}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${paymentStatusClass(appointment.payment_status)}`}>
-                      {appointment.payment_status}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right">{formatCurrency(Number(appointment.paid_amount ?? 0))}</TableCell>
-                  <TableCell className="text-right font-medium text-slate-900">
-                    {formatCurrency(Number(appointment.outstanding_amount ?? 0))}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    {appointment.payment_status === "unpaid" ? (
-                      <Link
-                        href={`/dashboard/patient/billing?appointmentId=${encodeURIComponent(appointment.id)}`}
-                        className="inline-flex rounded-md border border-[#1a73e8] px-3 py-1.5 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
-                      >
-                        Pay
-                      </Link>
-                    ) : appointment.payment_status === "partial" ? (
-                      <span className="text-xs font-medium text-amber-700">Partially Paid</span>
-                    ) : (
-                      <span className="text-xs font-medium text-slate-400">Paid</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+        ) : <PatientAppointmentsTable appointments={filteredAppointments} />}
       </section>
     </div>
   );

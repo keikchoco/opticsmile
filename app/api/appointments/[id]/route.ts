@@ -6,6 +6,7 @@ import {
   appointmentBelongsToBranch,
   appointmentBelongsToDentist,
   assignDentistToAppointment,
+  availableSlotsForDentistByDate,
   isValidStatus,
   settleAppointmentOutstandingOnsite,
   updateAppointmentBillingDiscount,
@@ -23,6 +24,17 @@ type AppointmentEmailDetails = {
   serviceName: string;
   branchName: string;
   dentistName: string;
+};
+
+type PatientOwnedAppointment = {
+  id: string;
+  patientId: string;
+  dentistId: string;
+  branchId: string;
+  serviceId: string;
+  appointmentDate: string;
+  status: string;
+  paymentStatus: "unpaid" | "partial" | "paid";
 };
 
 function formatAppointmentDateLabel(isoDate: string) {
@@ -228,9 +240,99 @@ async function restoreCancelledState(appointmentId: string) {
   return { ok: true as const };
 }
 
+async function getPatientOwnedAppointment(appointmentId: string, patientId: string): Promise<PatientOwnedAppointment | null> {
+  const appointmentObjectId = ObjectId.isValid(appointmentId) ? new ObjectId(appointmentId) : null;
+  const patientObjectId = ObjectId.isValid(patientId) ? new ObjectId(patientId) : null;
+  if (!appointmentObjectId || !patientObjectId) {
+    return null;
+  }
+
+  const db = await getDb();
+  const rows = await db
+    .collection("appointments")
+    .aggregate([
+      {
+        $match: {
+          _id: appointmentObjectId,
+          patient_id: patientObjectId,
+          permanently_deleted: { $ne: true },
+        },
+      },
+      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
+      {
+        $project: {
+          patient_id: 1,
+          dentist_id: 1,
+          branch_id: 1,
+          service_id: 1,
+          appointment_date: 1,
+          status: 1,
+          payment_status_override: 1,
+          payment_docs: 1,
+        },
+      },
+    ])
+    .toArray();
+
+  const row = rows[0] as {
+    _id: ObjectId;
+    patient_id?: ObjectId;
+    dentist_id?: ObjectId;
+    branch_id?: ObjectId;
+    service_id?: ObjectId;
+    appointment_date?: string;
+    status?: string;
+    payment_status_override?: string;
+    payment_docs?: Array<{ amount?: number; status?: string }>;
+  } | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  const resolvedPatientId = row.patient_id instanceof ObjectId ? row.patient_id.toHexString() : "";
+  const resolvedDentistId = row.dentist_id instanceof ObjectId ? row.dentist_id.toHexString() : "";
+  const resolvedBranchId = row.branch_id instanceof ObjectId ? row.branch_id.toHexString() : "";
+  const resolvedServiceId = row.service_id instanceof ObjectId ? row.service_id.toHexString() : "";
+  if (!resolvedPatientId || !resolvedDentistId || !resolvedBranchId || !resolvedServiceId) {
+    return null;
+  }
+
+  const paidAmount = (row.payment_docs ?? []).reduce((sum, payment) => {
+    const status = String(payment.status ?? "").toLowerCase();
+    const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+    const amount = Number(payment.amount ?? 0);
+    return isPaidStatus && Number.isFinite(amount) ? sum + amount : sum;
+  }, 0);
+
+  const paymentStatus =
+    row.payment_status_override === "unpaid" ||
+    row.payment_status_override === "partial" ||
+    row.payment_status_override === "paid"
+      ? row.payment_status_override
+      : paidAmount > 0
+        ? "partial"
+        : "unpaid";
+
+  return {
+    id: row._id.toHexString(),
+    patientId: resolvedPatientId,
+    dentistId: resolvedDentistId,
+    branchId: resolvedBranchId,
+    serviceId: resolvedServiceId,
+    appointmentDate: String(row.appointment_date ?? ""),
+    status: String(row.status ?? "pending").toLowerCase(),
+    paymentStatus,
+  };
+}
+
+function isValidAppointmentSlotFormat(value: string) {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value);
+}
+
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
   const session = await getSession();
-  if (!session || (session.role !== "dentist" && session.role !== "staff" && session.role !== "admin")) {
+  if (!session || (session.role !== "dentist" && session.role !== "staff" && session.role !== "admin" && session.role !== "patient")) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -252,6 +354,86 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   }
 
   const body = await req.json().catch(() => null);
+
+  if (session.role === "patient") {
+    const patientAction = String(body?.patientAction ?? "").trim().toLowerCase();
+    if (patientAction !== "cancel" && patientAction !== "reschedule") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const appointment = await getPatientOwnedAppointment(appointmentId, session.id);
+    if (!appointment) {
+      return NextResponse.json({ error: "Appointment not found." }, { status: 404 });
+    }
+
+    if (appointment.paymentStatus !== "unpaid") {
+      return NextResponse.json({ error: "Only unpaid appointments can be changed by patient." }, { status: 409 });
+    }
+
+    if (appointment.status === "cancelled" || appointment.status === "completed") {
+      return NextResponse.json({ error: "This appointment can no longer be changed." }, { status: 409 });
+    }
+
+    if (patientAction === "cancel") {
+      const emailDetails = await getAppointmentEmailDetails(appointmentId);
+      await setCancelledState(appointmentId, emailDetails?.currentStatus ?? appointment.status, session.id);
+
+      if (emailDetails && emailDetails.currentStatus !== "cancelled") {
+        try {
+          await sendAppointmentStatusEmail(req, emailDetails, "cancelled");
+        } catch (emailError) {
+          console.error("Cancelled appointment email failed:", emailError);
+        }
+      }
+
+      return NextResponse.json({ ok: true });
+    }
+
+    const requestedDate = String(body?.rescheduleDate ?? "").trim();
+    if (!isValidAppointmentSlotFormat(requestedDate)) {
+      return NextResponse.json({ error: "Invalid reschedule date format." }, { status: 400 });
+    }
+
+    if (new Date(requestedDate).getTime() <= Date.now()) {
+      return NextResponse.json({ error: "Please select a future time slot." }, { status: 400 });
+    }
+
+    const dateOnly = requestedDate.slice(0, 10);
+    const slots = await availableSlotsForDentistByDate({
+      dentistId: appointment.dentistId,
+      branchId: appointment.branchId,
+      serviceId: appointment.serviceId,
+      date: dateOnly,
+    });
+    const selectedSlot = slots.find((slot) => slot.slot === requestedDate);
+    if (!selectedSlot || selectedSlot.status !== "available") {
+      return NextResponse.json({ error: "Selected slot is no longer available." }, { status: 409 });
+    }
+
+    const appointmentObjectId = ObjectId.isValid(appointmentId) ? new ObjectId(appointmentId) : null;
+    if (!appointmentObjectId) {
+      return NextResponse.json({ error: "Invalid appointment ID." }, { status: 400 });
+    }
+
+    const db = await getDb();
+    await db.collection("appointments").updateOne(
+      { _id: appointmentObjectId, patient_id: new ObjectId(session.id), permanently_deleted: { $ne: true } },
+      {
+        $set: {
+          appointment_date: requestedDate,
+          status: "pending",
+          updated_at: new Date(),
+        },
+        $unset: {
+          deleted_at: "",
+          deleted_previous_status: "",
+          deleted_by: "",
+        },
+      },
+    );
+
+    return NextResponse.json({ ok: true });
+  }
 
   if (body?.restore === true) {
     if (session.role === "dentist") {
