@@ -525,6 +525,74 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     return NextResponse.json({ ok: true });
   }
 
+  if (typeof body?.appointmentDate === "string") {
+    if (session.role !== "staff" && session.role !== "admin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const requestedDate = String(body.appointmentDate ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(requestedDate)) {
+      return NextResponse.json({ error: "Invalid appointment date format." }, { status: 400 });
+    }
+
+    if (new Date(requestedDate).getTime() <= Date.now()) {
+      return NextResponse.json({ error: "Please select a future time slot." }, { status: 400 });
+    }
+
+    const appointmentObjectId = ObjectId.isValid(appointmentId) ? new ObjectId(appointmentId) : null;
+    if (!appointmentObjectId) {
+      return NextResponse.json({ error: "Invalid appointment ID." }, { status: 400 });
+    }
+
+    const db = await getDb();
+    const appointment = await db.collection("appointments").findOne(
+      { _id: appointmentObjectId, permanently_deleted: { $ne: true } },
+      { projection: { dentist_id: 1, branch_id: 1, service_id: 1, appointment_date: 1 } },
+    );
+
+    if (!appointment) {
+      return NextResponse.json({ error: "Appointment not found." }, { status: 404 });
+    }
+
+    const currentDate = String(appointment.appointment_date ?? "").trim();
+    if (currentDate === requestedDate) {
+      return NextResponse.json({ ok: true });
+    }
+
+    const dentistId = appointment.dentist_id instanceof ObjectId ? appointment.dentist_id.toHexString() : "";
+    const branchId = appointment.branch_id instanceof ObjectId ? appointment.branch_id.toHexString() : "";
+    const serviceId = appointment.service_id instanceof ObjectId ? appointment.service_id.toHexString() : "";
+    if (!dentistId || !branchId || !serviceId) {
+      return NextResponse.json({ error: "Appointment is missing required schedule details." }, { status: 400 });
+    }
+
+    const dateOnly = requestedDate.slice(0, 10);
+    const slots = await availableSlotsForDentistByDate({
+      dentistId,
+      branchId,
+      serviceId,
+      date: dateOnly,
+    });
+
+    const selectedSlot = slots.find((slot) => slot.slot === requestedDate);
+    if (!selectedSlot || selectedSlot.status !== "available") {
+      return NextResponse.json({ error: "Selected slot is no longer available." }, { status: 409 });
+    }
+
+    await db.collection("appointments").updateOne(
+      { _id: appointmentObjectId, permanently_deleted: { $ne: true } },
+      {
+        $set: {
+          appointment_date: requestedDate,
+          status: "pending",
+          updated_at: new Date(),
+        },
+      },
+    );
+
+    return NextResponse.json({ ok: true });
+  }
+
   if (body?.billingDiscount !== undefined) {
     if (session.role !== "staff" && session.role !== "admin") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -14,6 +14,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import BranchScheduleManager from "@/components/dashboard/BranchScheduleManager";
 import { toast } from "sonner";
 
 type BranchRow = {
@@ -21,6 +22,17 @@ type BranchRow = {
   name: string;
   address: string;
   phone: string;
+  closedWeekdays?: number[];
+  closedDates?: string[];
+  openDates?: string[];
+  specificOverrides?: Array<{
+    date?: string;
+    status?: "open" | "closed";
+    openingTime?: string | null;
+    closingTime?: string | null;
+  }>;
+  openingTime?: string;
+  closingTime?: string;
 };
 
 type Props = {
@@ -37,6 +49,7 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
 
   const [selectedBranch, setSelectedBranch] = useState<BranchRow | null>(null);
 
@@ -74,6 +87,16 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
 
   const closeDelete = () => {
     setIsDeleteOpen(false);
+    setSelectedBranch(null);
+  };
+
+  const openSchedule = (branch: BranchRow) => {
+    setSelectedBranch(branch);
+    setIsScheduleOpen(true);
+  };
+
+  const closeSchedule = () => {
+    setIsScheduleOpen(false);
     setSelectedBranch(null);
   };
 
@@ -306,6 +329,9 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
                 <Button type="button" variant="outline" size="sm" onClick={() => openEdit(branch)} disabled={isBusy}>
                   Edit
                 </Button>
+                <Button type="button" variant="secondary" size="sm" onClick={() => openSchedule(branch)} disabled={isBusy}>
+                  Schedule
+                </Button>
                 <Button type="button" variant="destructive" size="sm" onClick={() => openDelete(branch)} disabled={isBusy}>
                   Delete
                 </Button>
@@ -346,6 +372,9 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
                     <div className="flex justify-end gap-2">
                       <Button type="button" variant="outline" size="sm" onClick={() => openEdit(branch)} disabled={isBusy}>
                         Edit
+                      </Button>
+                      <Button type="button" variant="secondary" size="sm" onClick={() => openSchedule(branch)} disabled={isBusy}>
+                        Schedule
                       </Button>
                       <Button type="button" variant="destructive" size="sm" onClick={() => openDelete(branch)} disabled={isBusy}>
                         Delete
@@ -431,6 +460,43 @@ export default function AdminBranchesManager({ initialBranches }: Props) {
               {busyBranchId === selectedBranch?.id ? "Deleting..." : "Delete"}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isScheduleOpen} onOpenChange={(open) => (!open ? closeSchedule() : setIsScheduleOpen(true))}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-6xl">
+          <DialogHeader>
+            <DialogTitle>Branch Schedule</DialogTitle>
+            <DialogDescription>
+              Configure schedule for {selectedBranch ? `"${selectedBranch.name}"` : "this branch"}.
+            </DialogDescription>
+          </DialogHeader>
+          <BranchScheduleManager
+            branches={selectedBranch ? [selectedBranch] : []}
+            twoColumnCalendar
+            onBranchScheduleSaved={(payload) => {
+              setBranches((current) =>
+                current.map((branch) =>
+                  branch.id === payload.branchId
+                    ? {
+                        ...branch,
+                        closedWeekdays: payload.closedWeekdays,
+                        closedDates: payload.closedDates,
+                        openDates: payload.openDates,
+                        specificOverrides: payload.specificOverrides.map((item) => ({
+                          date: item.date,
+                          status: item.status,
+                          openingTime: item.status === "open" ? item.openingTime : null,
+                          closingTime: item.status === "open" ? item.closingTime : null,
+                        })),
+                        openingTime: payload.openingTime,
+                        closingTime: payload.closingTime,
+                      }
+                    : branch,
+                ),
+              );
+            }}
+          />
         </DialogContent>
       </Dialog>
     </div>

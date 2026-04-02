@@ -18,6 +18,19 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   const durationMinutes = Number(body?.durationMinutes ?? 30);
   const downpaymentPercentage = Number(body?.downpaymentPercentage ?? 50);
   const enabled = typeof body?.enabled === "boolean" ? body.enabled : undefined;
+  const isPackage = body?.isPackage === true;
+  const packageItems = Array.isArray(body?.packageItems)
+    ? body.packageItems
+        .map((item) => ({
+          serviceId: String(item?.serviceId ?? "").trim(),
+          intervalDays: Number(item?.intervalDays ?? 0),
+        }))
+        .filter((item) => item.serviceId)
+    : [];
+  const packagePriceOverride =
+    body?.packagePriceOverride === null || body?.packagePriceOverride === undefined || body?.packagePriceOverride === ""
+      ? null
+      : Number(body.packagePriceOverride);
 
   if (!serviceId) {
     return NextResponse.json({ error: "Invalid service ID." }, { status: 400 });
@@ -44,7 +57,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     return NextResponse.json({ error: "Service price must be greater than 0." }, { status: 400 });
   }
 
-  if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes % 30 !== 0) {
+  if (!isPackage && (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes % 30 !== 0)) {
     return NextResponse.json({ error: "Procedure length must be in 30-minute intervals." }, { status: 400 });
   }
 
@@ -53,7 +66,17 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   }
 
   try {
-    const updated = await updateServiceForBranch(serviceId, { branchId, name, price, durationMinutes, downpaymentPercentage, enabled });
+    const updated = await updateServiceForBranch(serviceId, {
+      branchId,
+      name,
+      price,
+      durationMinutes: isPackage ? 30 : durationMinutes,
+      downpaymentPercentage,
+      enabled,
+      isPackage,
+      packageItems,
+      packagePriceOverride,
+    });
     if (!updated) {
       return NextResponse.json({ error: "Service not found." }, { status: 404 });
     }

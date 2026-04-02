@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,9 +11,27 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type Branch = { id: string; name: string };
+type Branch = {
+  id: string;
+  name: string;
+  closedWeekdays?: number[];
+  closedDates?: string[];
+  openDates?: string[];
+  openingTime?: string;
+  closingTime?: string;
+};
 type Dentist = { id: string; name: string };
-type Service = { id: string; name: string; price: number; durationMinutes: number };
+type PackageItem = { serviceId: string; intervalDays: number };
+type Service = {
+  id: string;
+  name: string;
+  price: number;
+  durationMinutes: number;
+  isPackage?: boolean;
+  packageBasePrice?: number;
+  priceOverridden?: boolean;
+  packageItems?: PackageItem[];
+};
 type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "unavailable" };
 
 type Props = {
@@ -49,6 +67,8 @@ const MONTH_NAMES = [
 
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+const DEFAULT_CLOSED_WEEKDAYS = [0];
+
 // Add YYYY-MM-DD entries here any time you need to block specific dates.
 const MANUALLY_DISABLED_DATES = new Set<string>([]);
 
@@ -72,7 +92,7 @@ function monthLabel(date: Date) {
   return `${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-function buildCalendarGrid(monthCursor: Date) {
+function buildCalendarGrid(monthCursor: Date, closedWeekdays: number[], closedDates: Set<string>, openDates: Set<string>) {
   const firstDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
   const gridStart = new Date(firstDay);
   gridStart.setDate(firstDay.getDate() - firstDay.getDay());
@@ -93,13 +113,16 @@ function buildCalendarGrid(monthCursor: Date) {
     const normalized = startOfDay(next);
     const isPast = normalized.getTime() < today.getTime();
     const isBeyondWindow = normalized.getTime() > maxDate.getTime();
-    const isSunday = normalized.getDay() === 0;
+    const isClosedWeekday = closedWeekdays.includes(normalized.getDay());
     const manuallyDisabled = MANUALLY_DISABLED_DATES.has(iso);
+    const isSpecificClosedDate = closedDates.has(iso);
+    const isSpecificOpenDate = openDates.has(iso);
+    const blockedBySchedule = !isSpecificOpenDate && (isClosedWeekday || isSpecificClosedDate);
     cells.push({
       date: next,
       iso,
       inCurrentMonth: next.getMonth() === monthCursor.getMonth(),
-      disabled: isPast || isBeyondWindow || isSunday || manuallyDisabled,
+      disabled: isPast || isBeyondWindow || manuallyDisabled || blockedBySchedule,
     });
   }
 
@@ -131,6 +154,15 @@ function addMinutesToSlot(slot: string, minutes: number): string {
   const hour = String(date.getHours()).padStart(2, "0");
   const minute = String(date.getMinutes()).padStart(2, "0");
   return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+function daysUntilNextSession(items: PackageItem[], index: number): number | null {
+  const currentOffset = Number(items[index]?.intervalDays ?? 0);
+  const nextOffset = Number(items[index + 1]?.intervalDays);
+  if (!Number.isFinite(nextOffset)) {
+    return null;
+  }
+  return Math.max(0, nextOffset - currentOffset);
 }
 
 function getOccupiedSlots(startSlot: string, durationMinutes: number): Set<string> {
@@ -172,7 +204,29 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
     fetch("/api/branches")
       .then((r) => r.json())
       .then((data) => {
-        const nextBranches = Array.isArray(data) ? data : [];
+        const nextBranches = Array.isArray(data)
+          ? data.map((branch) => ({
+              id: String(branch?.id ?? "").trim(),
+              name: String(branch?.name ?? "").trim(),
+              closedWeekdays: Array.isArray(branch?.closedWeekdays)
+                ? branch.closedWeekdays
+                    .map((value: unknown) => Number(value))
+                    .filter((value: number) => Number.isInteger(value) && value >= 0 && value <= 6)
+                : DEFAULT_CLOSED_WEEKDAYS,
+              closedDates: Array.isArray(branch?.closedDates)
+                ? branch.closedDates
+                    .map((value: unknown) => String(value ?? "").trim())
+                    .filter((value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value))
+                : [],
+              openDates: Array.isArray(branch?.openDates)
+                ? branch.openDates
+                    .map((value: unknown) => String(value ?? "").trim())
+                    .filter((value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value))
+                : [],
+              openingTime: String(branch?.openingTime ?? "09:00"),
+              closingTime: String(branch?.closingTime ?? "17:00"),
+            }))
+          : [];
         setBranches(nextBranches);
         if (!Array.isArray(data)) {
           return;
@@ -202,7 +256,29 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
 
     fetch(`/api/services?branchId=${encodeURIComponent(branchId)}`)
       .then((r) => r.json())
-      .then((data) => setServices(Array.isArray(data) ? data : []));
+      .then((data) =>
+        setServices(
+          Array.isArray(data)
+            ? data.map((service) => ({
+                id: String(service.id ?? ""),
+                name: String(service.name ?? ""),
+                price: Number(service.price ?? 0),
+                durationMinutes: Number(service.durationMinutes ?? 30),
+                isPackage: service.isPackage === true,
+                packageBasePrice: Number(service.packageBasePrice ?? 0),
+                priceOverridden: service.priceOverridden === true,
+                packageItems: Array.isArray(service.packageItems)
+                  ? (service.packageItems as Array<{ serviceId?: unknown; intervalDays?: unknown }>)
+                      .map((item) => ({
+                        serviceId: String(item?.serviceId ?? "").trim(),
+                        intervalDays: Number(item?.intervalDays ?? 0),
+                      }))
+                      .filter((item) => item.serviceId)
+                  : [],
+              }))
+            : [],
+        ),
+      );
   }, [branchId]);
 
   useEffect(() => {
@@ -309,12 +385,27 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   }
 
   const selectedService = services.find((service) => service.id === serviceId) ?? null;
+  const selectedBranch = useMemo(
+    () => branches.find((branch) => branch.id === branchId) ?? null,
+    [branches, branchId],
+  );
+  const closedWeekdays = Array.isArray(selectedBranch?.closedWeekdays) && selectedBranch.closedWeekdays.length > 0
+    ? selectedBranch.closedWeekdays
+    : DEFAULT_CLOSED_WEEKDAYS;
+  const closedDatesSet = useMemo(
+    () => new Set(Array.isArray(selectedBranch?.closedDates) ? selectedBranch.closedDates : []),
+    [selectedBranch?.closedDates],
+  );
+  const openDatesSet = useMemo(
+    () => new Set(Array.isArray(selectedBranch?.openDates) ? selectedBranch.openDates : []),
+    [selectedBranch?.openDates],
+  );
   const serviceDisabled = !branchId;
   const dentistDisabled = !branchId || !serviceId;
   const dateDisabled = !dentistId;
   const hasAvailableSlot = slots.some((slot) => slot.status === "available");
   const slotDisabled = !selectedDate || slotsLoading || !hasAvailableSlot;
-  const calendarCells = buildCalendarGrid(monthCursor);
+  const calendarCells = buildCalendarGrid(monthCursor, closedWeekdays, closedDatesSet, openDatesSet);
 
   return (
     <div className="space-y-5">
@@ -393,7 +484,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
           className={`rounded-xl border p-3 transition ${
             dateDisabled
               ? "cursor-not-allowed border-slate-200 bg-slate-100"
-              : "border-slate-200 bg-white"
+              : "Choose a date from the calendar. Closed days and booking limits are applied automatically."}
           }`}
           aria-disabled={dateDisabled}
         >
@@ -547,6 +638,39 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
           ) : null}
         </div>
 
+        {selectedService?.isPackage ? (
+          <div className="rounded-xl border border-[#dbe8f8] bg-[#f8fbff] p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Package Breakdown</p>
+            <p className="mt-1 text-sm text-[#6f84a0]">This package includes multiple sessions in order. Gaps show days until the next session.</p>
+            <div className="mt-3 space-y-2">
+              {(selectedService.packageItems ?? []).length === 0 ? (
+                <p className="text-sm text-slate-500">No package items listed.</p>
+              ) : (
+                (selectedService.packageItems ?? []).map((item, index) => {
+                  const linkedService = services.find((service) => service.id === item.serviceId);
+                  const gapToNext = daysUntilNextSession(selectedService.packageItems ?? [], index);
+                  return (
+                    <div key={`${item.serviceId}-${index}`} className="flex items-center justify-between rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+                      <span className="font-medium text-slate-800">{linkedService?.name ?? "Service"}</span>
+                      <span className="text-slate-600">
+                        {gapToNext === null
+                          ? "Last session"
+                          : `Next session in ${gapToNext} day${gapToNext === 1 ? "" : "s"}`}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm">
+              <p className="text-slate-700">Auto total: <span className="font-semibold">PHP {Number(selectedService.packageBasePrice ?? 0).toFixed(2)}</span></p>
+              {selectedService.priceOverridden ? (
+                <p className="text-slate-700">Package price: <span className="font-semibold">PHP {Number(selectedService.price ?? 0).toFixed(2)}</span></p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         <div className="rounded-xl border border-[#dbe8f8] bg-[#f8fbff] p-4">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Patient Details</p>
           <p className="mt-1 text-xs text-[#6f84a0]">Use this when booking for family members under one account.</p>
@@ -581,7 +705,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
         {selectedService ? (
           <div className="rounded-xl border border-[#e6eef8] bg-[#f8fbff] p-3 text-sm text-[#4d6686]">
             Selected service: <span className="font-medium text-[#123e70]">{selectedService.name}</span>
-            {" "}({selectedService.durationMinutes} minutes)
+            {selectedService.isPackage ? "" : ` (${selectedService.durationMinutes} minutes)`}
           </div>
         ) : null}
 

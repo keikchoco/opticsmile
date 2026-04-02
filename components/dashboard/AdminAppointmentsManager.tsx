@@ -115,6 +115,22 @@ function getPaymentStatusColor(status: string) {
   }
 }
 
+function toDateTimeLocalValue(value: string) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+    return value;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
 export default function AdminAppointmentsManager() {
   const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
   const [query, setQuery] = useState("");
@@ -125,6 +141,7 @@ export default function AdminAppointmentsManager() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStatus, setEditingStatus] = useState<string>("");
+  const [editingDateTime, setEditingDateTime] = useState("");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
   const [editingDiscountType, setEditingDiscountType] = useState<"none" | "percent" | "flat">("none");
   const [editingDiscountValue, setEditingDiscountValue] = useState<string>("");
@@ -344,6 +361,7 @@ export default function AdminAppointmentsManager() {
   const handleEditOpen = (appointment: AppointmentRow) => {
     setEditingId(appointment.id);
     setEditingStatus(appointment.status);
+    setEditingDateTime(toDateTimeLocalValue(appointment.appointment_date));
     setEditingPaymentStatus(appointment.payment_status ?? "unpaid");
     const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
     setEditingDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
@@ -367,6 +385,18 @@ export default function AdminAppointmentsManager() {
       if (!response.ok) {
         const data = await response.json();
         throw new Error(data.error || "Failed to update appointment");
+      }
+
+      if (editingDateTime) {
+        const dateResponse = await fetch(`/api/appointments/${editingId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ appointmentDate: editingDateTime }),
+        });
+        if (!dateResponse.ok) {
+          const data = await dateResponse.json();
+          throw new Error(data.error || "Failed to update appointment date/time");
+        }
       }
 
       const paymentResponse = await fetch(`/api/appointments/${editingId}`, {
@@ -404,6 +434,7 @@ export default function AdminAppointmentsManager() {
       toast.success("Appointment updated successfully");
       setEditingId(null);
       setEditingStatus("");
+      setEditingDateTime("");
       setEditingPaymentStatus("unpaid");
       setEditingDiscountType("none");
       setEditingDiscountValue("");
@@ -918,6 +949,15 @@ export default function AdminAppointmentsManager() {
                                 <option value="completed">Completed</option>
                                 <option value="cancelled">Cancelled</option>
                               </select>
+                            </div>
+                            <div>
+                              <label className="text-sm font-medium text-slate-700">Appointment Date and Time</label>
+                              <input
+                                type="datetime-local"
+                                value={editingDateTime}
+                                onChange={(e) => setEditingDateTime(e.target.value)}
+                                className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                              />
                             </div>
                             <div>
                               <label className="text-sm font-medium text-slate-700">Payment Status Override</label>

@@ -25,6 +25,9 @@ type AppointmentRow = {
   dentist: string | null;
   branch: string | null;
   service_name: string | null;
+  service_is_package?: boolean;
+  service_package_base_price?: number;
+  service_package_items?: Array<{ serviceId: string; intervalDays: number }>;
   dentist_id?: string | null;
   branch_id?: string | null;
   service_id?: string | null;
@@ -75,6 +78,15 @@ function paymentStatusClass(status: string) {
   if (status === "paid") return "bg-emerald-100 text-emerald-700";
   if (status === "partial") return "bg-amber-100 text-amber-700";
   return "bg-rose-100 text-rose-700";
+}
+
+function daysUntilNextSession(items: Array<{ serviceId: string; intervalDays: number }>, index: number): number | null {
+  const currentOffset = Number(items[index]?.intervalDays ?? 0);
+  const nextOffset = Number(items[index + 1]?.intervalDays);
+  if (!Number.isFinite(nextOffset)) {
+    return null;
+  }
+  return Math.max(0, nextOffset - currentOffset);
 }
 
 export default function PatientAppointmentsTable({ appointments }: { appointments: AppointmentRow[] }) {
@@ -227,7 +239,30 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
                 <TableCell className="font-medium text-slate-900">{formatDate(appointment.appointment_date)}</TableCell>
                 <TableCell>{appointment.branch ?? "Unknown Branch"}</TableCell>
                 <TableCell>{appointment.dentist ?? "Unassigned Dentist"}</TableCell>
-                <TableCell>{appointment.service_name ?? "Unknown Service"}</TableCell>
+                <TableCell>
+                  <div className="space-y-1">
+                    <p>{appointment.service_name ?? "Unknown Service"}</p>
+                    {appointment.service_is_package ? (
+                      <p className="text-xs font-medium text-indigo-700">Package</p>
+                    ) : null}
+                    {appointment.service_is_package && Array.isArray(appointment.service_package_items) && appointment.service_package_items.length > 0 ? (
+                      <div className="space-y-0.5 text-xs text-slate-500">
+                        {appointment.service_package_items.map((item, index) => (
+                          <p key={`${appointment.id}-pkg-${item.serviceId}-${index}`}>
+                            Session {index + 1}: {(() => {
+                              const gapToNext = daysUntilNextSession(appointment.service_package_items ?? [], index);
+                              if (gapToNext === null) {
+                                return "Last session";
+                              }
+                              return `next session in ${gapToNext} day${gapToNext === 1 ? "" : "s"}`;
+                            })()}
+                          </p>
+                        ))}
+                        <p>Auto total: {formatCurrency(Number(appointment.service_package_base_price ?? 0))}</p>
+                      </div>
+                    ) : null}
+                  </div>
+                </TableCell>
                 <TableCell>
                   <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
                     {appointment.status}

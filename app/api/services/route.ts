@@ -48,6 +48,19 @@ export async function POST(req: Request) {
   const price = Number(body?.price ?? 0);
   const durationMinutes = Number(body?.durationMinutes ?? 30);
   const downpaymentPercentage = Number(body?.downpaymentPercentage ?? 50);
+  const isPackage = body?.isPackage === true;
+  const packageItems = Array.isArray(body?.packageItems)
+    ? body.packageItems
+        .map((item) => ({
+          serviceId: String(item?.serviceId ?? "").trim(),
+          intervalDays: Number(item?.intervalDays ?? 0),
+        }))
+        .filter((item) => item.serviceId)
+    : [];
+  const packagePriceOverride =
+    body?.packagePriceOverride === null || body?.packagePriceOverride === undefined || body?.packagePriceOverride === ""
+      ? null
+      : Number(body.packagePriceOverride);
 
   if (!branchId) {
     return NextResponse.json({ error: "branchId is required." }, { status: 400 });
@@ -70,7 +83,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Service price must be greater than 0." }, { status: 400 });
   }
 
-  if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes % 30 !== 0) {
+  if (!isPackage && (!Number.isInteger(durationMinutes) || durationMinutes <= 0 || durationMinutes % 30 !== 0)) {
     return NextResponse.json({ error: "Procedure length must be in 30-minute intervals." }, { status: 400 });
   }
 
@@ -79,7 +92,16 @@ export async function POST(req: Request) {
   }
 
   try {
-    const id = await createServiceForBranch({ branchId, name, price, durationMinutes, downpaymentPercentage });
+    const id = await createServiceForBranch({
+      branchId,
+      name,
+      price,
+      durationMinutes: isPackage ? 30 : durationMinutes,
+      downpaymentPercentage,
+      isPackage,
+      packageItems,
+      packagePriceOverride,
+    });
     return NextResponse.json({ ok: true, id });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create service.";

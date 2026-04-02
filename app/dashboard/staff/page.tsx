@@ -10,6 +10,7 @@ import {
 } from "@/lib/queries";
 import AdminServicesManager from "@/components/dashboard/AdminServicesManager";
 import AdminUsersManager from "@/components/dashboard/AdminUsersManager";
+import BranchScheduleManager from "@/components/dashboard/BranchScheduleManager";
 
 export default async function StaffHomePage() {
   const session = await getSessionOrRedirect();
@@ -119,6 +120,20 @@ export default async function StaffHomePage() {
           fixedBranchId={session.branchId}
           currentUserId={session.id}
           currentUserRole={session.role}
+        />
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
+        <header className="flex items-center gap-2">
+          <Calendar className="h-5 w-5 text-[#1f5f9e]" />
+          <h2 className="text-lg font-semibold text-[#123e70]">Branch Schedule Settings</h2>
+        </header>
+        <p className="text-sm text-[#5f7492]">
+          Control closed weekdays, operating hours, and specific closed dates for your assigned branch.
+        </p>
+        <BranchScheduleManager
+          branches={activeBranch ? [activeBranch] : []}
+          twoColumnCalendar
         />
       </section>
     </div>

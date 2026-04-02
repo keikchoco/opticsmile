@@ -113,7 +113,24 @@ export default function StaffAppointmentsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStatus, setEditingStatus] = useState<"pending" | "confirmed" | "completed" | "cancelled">("pending");
+  const [editingDateTime, setEditingDateTime] = useState("");
   const [editingPaymentStatus, setEditingPaymentStatus] = useState<"unpaid" | "partial" | "paid">("unpaid");
+
+  function toDateTimeLocalValue(value: string) {
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+      return value;
+    }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  }
   const [editingDiscountType, setEditingDiscountType] = useState<"none" | "percent" | "flat">("none");
   const [editingDiscountValue, setEditingDiscountValue] = useState("");
   const [editingDiscountReason, setEditingDiscountReason] = useState("");
@@ -302,6 +319,7 @@ export default function StaffAppointmentsPage() {
   function openEditModal(row: Appointment) {
     setEditingId(row.id);
     setEditingStatus((row.status as "pending" | "confirmed" | "completed" | "cancelled") ?? "pending");
+    setEditingDateTime(toDateTimeLocalValue(row.appointment_date));
     setEditingPaymentStatus(row.payment_status ?? "unpaid");
     const hasDiscount = Number(row.discount_amount ?? 0) > 0;
     setEditingDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
@@ -324,6 +342,18 @@ export default function StaffAppointmentsPage() {
       const statusBody = (await statusResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!statusResponse.ok || !statusBody.ok) {
         throw new Error(statusBody.error ?? "Failed to update appointment status.");
+      }
+
+      if (editingDateTime) {
+        const dateResponse = await fetch(`/api/appointments/${editingId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ appointmentDate: editingDateTime }),
+        });
+        const dateBody = (await dateResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!dateResponse.ok || !dateBody.ok) {
+          throw new Error(dateBody.error ?? "Failed to update appointment date/time.");
+        }
       }
 
       const paymentResponse = await fetch(`/api/appointments/${editingId}`, {
@@ -877,6 +907,16 @@ export default function StaffAppointmentsPage() {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-slate-700">Appointment Date and Time</label>
+                <input
+                  type="datetime-local"
+                  className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  value={editingDateTime}
+                  onChange={(event) => setEditingDateTime(event.target.value)}
+                />
               </div>
 
               <div>

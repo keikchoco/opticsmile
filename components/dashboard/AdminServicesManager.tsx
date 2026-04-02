@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { ComboBox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -31,6 +32,20 @@ type ServiceRow = {
   durationMinutes: number;
   downpaymentPercentage?: number;
   enabled: boolean;
+  isPackage?: boolean;
+  packageBasePrice?: number;
+  priceOverridden?: boolean;
+  packageItems?: Array<{ serviceId: string; intervalDays: number }>;
+};
+
+type PackageItemForm = {
+  serviceId: string;
+  intervalDays: string;
+};
+
+type PackageItemPayload = {
+  serviceId: string;
+  intervalDays: number;
 };
 
 type Props = {
@@ -56,12 +71,56 @@ function formatStatus(enabled: boolean) {
 
 const durationOptions = Array.from({ length: 16 }, (_, index) => (index + 1) * 30);
 
+function toRelativePackageItems(items: Array<{ serviceId: string; intervalDays: number }>): PackageItemForm[] {
+  return items.map((item, index) => {
+    if (index === items.length - 1) {
+      return { serviceId: item.serviceId, intervalDays: "" };
+    }
+    const nextValue = Number(items[index + 1]?.intervalDays ?? 0);
+    const currentValue = Number(item.intervalDays ?? 0);
+    const relativeValue = Math.max(0, nextValue - currentValue);
+    return { serviceId: item.serviceId, intervalDays: String(relativeValue) };
+  });
+}
+
+function buildPackageItemsPayload(items: PackageItemForm[]): PackageItemPayload[] {
+  const filteredItems = items.filter((item) => item.serviceId);
+  if (filteredItems.length < 2) {
+    return [];
+  }
+
+  const result: PackageItemPayload[] = [];
+  let cumulativeOffset = 0;
+
+  for (let index = 0; index < filteredItems.length; index += 1) {
+    if (index > 0) {
+      const previousIntervalRaw = filteredItems[index - 1]?.intervalDays ?? "0";
+      const previousInterval = Number(previousIntervalRaw);
+      if (!Number.isInteger(previousInterval) || previousInterval < 0 || previousInterval > 365) {
+        throw new Error("Each interval to the next session must be a whole number between 0 and 365.");
+      }
+      cumulativeOffset += previousInterval;
+      if (cumulativeOffset > 365) {
+        throw new Error("Total package schedule cannot exceed 365 days from the first session.");
+      }
+    }
+
+    result.push({
+      serviceId: filteredItems[index].serviceId,
+      intervalDays: cumulativeOffset,
+    });
+  }
+
+  return result;
+}
+
 export default function AdminServicesManager({ branches }: Props) {
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [isLoadingServices, setIsLoadingServices] = useState(false);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isAddPackageOpen, setIsAddPackageOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
@@ -71,12 +130,18 @@ export default function AdminServicesManager({ branches }: Props) {
   const [newServicePrice, setNewServicePrice] = useState("");
   const [newServiceDuration, setNewServiceDuration] = useState("30");
   const [newServiceDownpayment, setNewServiceDownpayment] = useState("50");
+  const [newServiceIsPackage, setNewServiceIsPackage] = useState(false);
+  const [newServicePackageItems, setNewServicePackageItems] = useState<PackageItemForm[]>([]);
+  const [newServicePackageOverridePrice, setNewServicePackageOverridePrice] = useState("");
 
   const [editingServiceName, setEditingServiceName] = useState("");
   const [editingServicePrice, setEditingServicePrice] = useState("");
   const [editingServiceDuration, setEditingServiceDuration] = useState("30");
   const [editingServiceDownpayment, setEditingServiceDownpayment] = useState("50");
   const [editingServiceEnabled, setEditingServiceEnabled] = useState(true);
+  const [editingServiceIsPackage, setEditingServiceIsPackage] = useState(false);
+  const [editingServicePackageItems, setEditingServicePackageItems] = useState<PackageItemForm[]>([]);
+  const [editingServicePackageOverridePrice, setEditingServicePackageOverridePrice] = useState("");
 
   const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -84,6 +149,29 @@ export default function AdminServicesManager({ branches }: Props) {
   const selectedBranch = useMemo(
     () => branches.find((branch) => branch.id === selectedBranchId) ?? null,
     [branches, selectedBranchId],
+  );
+
+  const selectablePackageServices = useMemo(
+    () => services.filter((service) => !service.isPackage),
+    [services],
+  );
+
+  const newPackageBasePrice = useMemo(
+    () =>
+      newServicePackageItems.reduce((sum, item) => {
+        const service = selectablePackageServices.find((row) => row.id === item.serviceId);
+        return sum + Number(service?.price ?? 0);
+      }, 0),
+    [newServicePackageItems, selectablePackageServices],
+  );
+
+  const editPackageBasePrice = useMemo(
+    () =>
+      editingServicePackageItems.reduce((sum, item) => {
+        const service = selectablePackageServices.find((row) => row.id === item.serviceId);
+        return sum + Number(service?.price ?? 0);
+      }, 0),
+    [editingServicePackageItems, selectablePackageServices],
   );
 
   const loadServices = useCallback(async (branchId: string) => {
@@ -106,6 +194,17 @@ export default function AdminServicesManager({ branches }: Props) {
             durationMinutes: Number(service.durationMinutes ?? 30),
             downpaymentPercentage: Number(service.downpaymentPercentage ?? 50),
             enabled: service.enabled !== false,
+            isPackage: service.isPackage === true,
+            packageBasePrice: Number(service.packageBasePrice ?? 0),
+            priceOverridden: service.priceOverridden === true,
+            packageItems: Array.isArray(service.packageItems)
+              ? service.packageItems
+                  .map((item) => ({
+                    serviceId: String(item.serviceId ?? "").trim(),
+                    intervalDays: Number(item.intervalDays ?? 0),
+                  }))
+                  .filter((item) => item.serviceId)
+              : [],
           }))
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
@@ -141,6 +240,7 @@ export default function AdminServicesManager({ branches }: Props) {
     setServices([]);
     setSelectedService(null);
     setIsAddOpen(false);
+    setIsAddPackageOpen(false);
     setIsEditOpen(false);
     setIsDeleteOpen(false);
   };
@@ -152,6 +252,13 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceDuration(String(service.durationMinutes || 30));
     setEditingServiceDownpayment(String(service.downpaymentPercentage ?? 50));
     setEditingServiceEnabled(service.enabled);
+    setEditingServiceIsPackage(service.isPackage === true);
+    setEditingServicePackageItems(
+      Array.isArray(service.packageItems)
+        ? toRelativePackageItems(service.packageItems)
+        : [],
+    );
+    setEditingServicePackageOverridePrice(service.priceOverridden ? String(service.price) : "");
     setIsEditOpen(true);
   };
 
@@ -163,6 +270,9 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceDuration("30");
     setEditingServiceDownpayment("50");
     setEditingServiceEnabled(true);
+    setEditingServiceIsPackage(false);
+    setEditingServicePackageItems([]);
+    setEditingServicePackageOverridePrice("");
   };
 
   const openDelete = (service: ServiceRow) => {
@@ -180,6 +290,37 @@ export default function AdminServicesManager({ branches }: Props) {
     setNewServicePrice("");
     setNewServiceDuration("30");
     setNewServiceDownpayment("50");
+    setNewServiceIsPackage(false);
+    setNewServicePackageItems([]);
+    setNewServicePackageOverridePrice("");
+  };
+
+  const addNewPackageItem = () => {
+    setNewServicePackageItems((current) => [...current, { serviceId: "", intervalDays: "0" }]);
+  };
+
+  const updateNewPackageItem = (index: number, key: "serviceId" | "intervalDays", value: string) => {
+    setNewServicePackageItems((current) =>
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)),
+    );
+  };
+
+  const removeNewPackageItem = (index: number) => {
+    setNewServicePackageItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const addEditPackageItem = () => {
+    setEditingServicePackageItems((current) => [...current, { serviceId: "", intervalDays: "0" }]);
+  };
+
+  const updateEditPackageItem = (index: number, key: "serviceId" | "intervalDays", value: string) => {
+    setEditingServicePackageItems((current) =>
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, [key]: value } : item)),
+    );
+  };
+
+  const removeEditPackageItem = (index: number) => {
+    setEditingServicePackageItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
   };
 
   const addService = async () => {
@@ -188,6 +329,8 @@ export default function AdminServicesManager({ branches }: Props) {
     const parsedPrice = Number(newServicePrice);
     const parsedDurationMinutes = Number(newServiceDuration);
     const parsedDownpaymentPercentage = Number(newServiceDownpayment);
+    const parsedPackageOverridePrice = Number(newServicePackageOverridePrice);
+    let normalizedPackageItems: PackageItemPayload[] = [];
 
     if (!branchId) {
       toast.error("Select a branch first.");
@@ -199,7 +342,7 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    if (!newServiceIsPackage && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
       toast.error("Service price must be greater than 0.");
       return;
     }
@@ -214,6 +357,28 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
+    if (newServiceIsPackage) {
+      try {
+        normalizedPackageItems = buildPackageItemsPayload(newServicePackageItems);
+      } catch (caughtError) {
+        const message = caughtError instanceof Error ? caughtError.message : "Invalid package interval configuration.";
+        toast.error(message);
+        return;
+      }
+
+      if (normalizedPackageItems.length < 2) {
+        toast.error("Package must include at least 2 services.");
+        return;
+      }
+    }
+
+    if (newServiceIsPackage && newServicePackageOverridePrice.trim()) {
+      if (!Number.isFinite(parsedPackageOverridePrice) || parsedPackageOverridePrice <= 0) {
+        toast.error("Package price override must be greater than 0.");
+        return;
+      }
+    }
+
     setIsAdding(true);
     try {
       const response = await fetch("/api/services", {
@@ -222,9 +387,13 @@ export default function AdminServicesManager({ branches }: Props) {
         body: JSON.stringify({
           branchId,
           name: trimmedName,
-          price: parsedPrice,
+          price: newServiceIsPackage ? newPackageBasePrice : parsedPrice,
           durationMinutes: parsedDurationMinutes,
           downpaymentPercentage: parsedDownpaymentPercentage,
+          isPackage: newServiceIsPackage,
+          packageItems: newServiceIsPackage ? normalizedPackageItems : [],
+          packagePriceOverride:
+            newServiceIsPackage && newServicePackageOverridePrice.trim() ? parsedPackageOverridePrice : null,
         }),
       });
       const body = await parseJson<{ ok?: boolean; id?: string; error?: string }>(response);
@@ -237,16 +406,26 @@ export default function AdminServicesManager({ branches }: Props) {
         [...current, {
           id: body.id as string,
           name: trimmedName,
-          price: parsedPrice,
+          price:
+            newServiceIsPackage && newServicePackageOverridePrice.trim()
+              ? parsedPackageOverridePrice
+              : newServiceIsPackage
+                ? newPackageBasePrice
+                : parsedPrice,
           durationMinutes: parsedDurationMinutes,
           downpaymentPercentage: parsedDownpaymentPercentage,
           enabled: true,
+          isPackage: newServiceIsPackage,
+          packageBasePrice: newServiceIsPackage ? newPackageBasePrice : 0,
+          priceOverridden: newServiceIsPackage ? Boolean(newServicePackageOverridePrice.trim()) : false,
+          packageItems: newServiceIsPackage ? normalizedPackageItems : [],
         }].sort((a, b) =>
           a.name.localeCompare(b.name),
         ),
       );
       resetAddForm();
       setIsAddOpen(false);
+      setIsAddPackageOpen(false);
       toast.success("Service added.");
     } catch (caughtError) {
       const nextError = caughtError instanceof Error ? caughtError.message : "Failed to add service.";
@@ -263,6 +442,8 @@ export default function AdminServicesManager({ branches }: Props) {
     const parsedPrice = Number(editingServicePrice);
     const parsedDurationMinutes = Number(editingServiceDuration);
     const parsedDownpaymentPercentage = Number(editingServiceDownpayment);
+    const parsedPackageOverridePrice = Number(editingServicePackageOverridePrice);
+    let normalizedPackageItems: PackageItemPayload[] = [];
 
     if (!branchId) {
       toast.error("Select a branch first.");
@@ -279,7 +460,7 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
-    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+    if (!editingServiceIsPackage && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
       toast.error("Service price must be greater than 0.");
       return;
     }
@@ -294,6 +475,28 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
+    if (editingServiceIsPackage) {
+      try {
+        normalizedPackageItems = buildPackageItemsPayload(editingServicePackageItems);
+      } catch (caughtError) {
+        const message = caughtError instanceof Error ? caughtError.message : "Invalid package interval configuration.";
+        toast.error(message);
+        return;
+      }
+
+      if (normalizedPackageItems.length < 2) {
+        toast.error("Package must include at least 2 services.");
+        return;
+      }
+    }
+
+    if (editingServiceIsPackage && editingServicePackageOverridePrice.trim()) {
+      if (!Number.isFinite(parsedPackageOverridePrice) || parsedPackageOverridePrice <= 0) {
+        toast.error("Package price override must be greater than 0.");
+        return;
+      }
+    }
+
     setBusyServiceId(serviceId);
     try {
       const response = await fetch(`/api/services/${serviceId}`, {
@@ -302,10 +505,14 @@ export default function AdminServicesManager({ branches }: Props) {
         body: JSON.stringify({
           branchId,
           name: trimmedName,
-          price: parsedPrice,
+          price: editingServiceIsPackage ? editPackageBasePrice : parsedPrice,
           durationMinutes: parsedDurationMinutes,
           downpaymentPercentage: parsedDownpaymentPercentage,
           enabled: editingServiceEnabled,
+          isPackage: editingServiceIsPackage,
+          packageItems: editingServiceIsPackage ? normalizedPackageItems : [],
+          packagePriceOverride:
+            editingServiceIsPackage && editingServicePackageOverridePrice.trim() ? parsedPackageOverridePrice : null,
         }),
       });
       const body = await parseJson<{ ok?: boolean; error?: string }>(response);
@@ -318,7 +525,23 @@ export default function AdminServicesManager({ branches }: Props) {
         current
           .map((service) =>
             service.id === serviceId
-              ? { ...service, name: trimmedName, price: parsedPrice, durationMinutes: parsedDurationMinutes, downpaymentPercentage: parsedDownpaymentPercentage, enabled: editingServiceEnabled }
+              ? {
+                  ...service,
+                  name: trimmedName,
+                  price:
+                    editingServiceIsPackage && editingServicePackageOverridePrice.trim()
+                      ? parsedPackageOverridePrice
+                      : editingServiceIsPackage
+                        ? editPackageBasePrice
+                        : parsedPrice,
+                  durationMinutes: parsedDurationMinutes,
+                  downpaymentPercentage: parsedDownpaymentPercentage,
+                  enabled: editingServiceEnabled,
+                  isPackage: editingServiceIsPackage,
+                  packageBasePrice: editingServiceIsPackage ? editPackageBasePrice : 0,
+                  priceOverridden: editingServiceIsPackage ? Boolean(editingServicePackageOverridePrice.trim()) : false,
+                  packageItems: editingServiceIsPackage ? normalizedPackageItems : [],
+                }
               : service,
           )
           .sort((a, b) => a.name.localeCompare(b.name)),
@@ -473,80 +696,231 @@ export default function AdminServicesManager({ branches }: Props) {
         </Button>
       </div>
 
-      <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-        <DialogTrigger asChild>
-          <Button className="w-full sm:w-auto">Add Service</Button>
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add Service</DialogTitle>
-            <DialogDescription>Create a service for {selectedBranch.name}.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-2">
-            <div className="grid gap-2">
-              <Label htmlFor="add-service-name">Service Name</Label>
-              <Input
-                id="add-service-name"
-                value={newServiceName}
-                onChange={(event) => setNewServiceName(event.target.value)}
-                placeholder="Teeth Cleaning"
-                disabled={isAdding}
-              />
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Dialog
+          open={isAddOpen}
+          onOpenChange={(open) => {
+            setIsAddOpen(open);
+            if (open) {
+              setNewServiceIsPackage(false);
+              setNewServicePackageItems([]);
+              setNewServicePackageOverridePrice("");
+            }
+          }}
+        >
+          <DialogTrigger asChild>
+            <Button className="w-full sm:w-auto">Add Service</Button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Add Service</DialogTitle>
+              <DialogDescription>Create a single service for {selectedBranch.name}.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label htmlFor="add-service-name">Service Name</Label>
+                <Input
+                  id="add-service-name"
+                  value={newServiceName}
+                  onChange={(event) => setNewServiceName(event.target.value)}
+                  placeholder="Teeth Cleaning"
+                  disabled={isAdding}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="add-service-price">Price</Label>
+                <Input
+                  id="add-service-price"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newServicePrice}
+                  onChange={(event) => setNewServicePrice(event.target.value)}
+                  placeholder="1500"
+                  disabled={isAdding}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="add-service-duration">Procedure Length</Label>
+                <select
+                  id="add-service-duration"
+                  value={newServiceDuration}
+                  onChange={(event) => setNewServiceDuration(event.target.value)}
+                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  disabled={isAdding}
+                >
+                  {durationOptions.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes} minutes
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="add-service-downpayment">Downpayment Required (%)</Label>
+                <Input
+                  id="add-service-downpayment"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={newServiceDownpayment}
+                  onChange={(event) => setNewServiceDownpayment(event.target.value)}
+                  placeholder="50"
+                  disabled={isAdding}
+                />
+              </div>
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="add-service-price">Price</Label>
-              <Input
-                id="add-service-price"
-                type="number"
-                min="0"
-                step="0.01"
-                value={newServicePrice}
-                onChange={(event) => setNewServicePrice(event.target.value)}
-                placeholder="1500"
-                disabled={isAdding}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="add-service-duration">Procedure Length</Label>
-              <select
-                id="add-service-duration"
-                value={newServiceDuration}
-                onChange={(event) => setNewServiceDuration(event.target.value)}
-                className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsAddOpen(false)} disabled={isAdding}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setNewServiceIsPackage(false);
+                  void addService();
+                }}
                 disabled={isAdding}
               >
-                {durationOptions.map((minutes) => (
-                  <option key={minutes} value={minutes}>
-                    {minutes} minutes
-                  </option>
+                {isAdding ? "Adding..." : "Create Service"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={isAddPackageOpen}
+          onOpenChange={(open) => {
+            setIsAddPackageOpen(open);
+            if (open) {
+              setNewServiceIsPackage(true);
+              setNewServiceDuration("30");
+            }
+          }}
+        >
+          <DialogTrigger asChild>
+            <Button className="w-full sm:w-auto" variant="outline">Add Package</Button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Add Package</DialogTitle>
+              <DialogDescription>Create a bundled package for {selectedBranch.name}.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-2">
+              <div className="grid gap-2">
+                <Label htmlFor="add-package-name">Package Name</Label>
+                <Input
+                  id="add-package-name"
+                  value={newServiceName}
+                  onChange={(event) => setNewServiceName(event.target.value)}
+                  placeholder="Orthodontic Package"
+                  disabled={isAdding}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="add-package-downpayment">Downpayment Required (%)</Label>
+                <Input
+                  id="add-package-downpayment"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={newServiceDownpayment}
+                  onChange={(event) => setNewServiceDownpayment(event.target.value)}
+                  placeholder="50"
+                  disabled={isAdding}
+                />
+              </div>
+              <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium text-slate-700">Package Services</p>
+                  <Button type="button" variant="outline" size="sm" onClick={addNewPackageItem} disabled={isAdding}>
+                    Add Item
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Select each service in order and set days until the next session (use 0 for same day).
+                </p>
+                {newServicePackageItems.length === 0 ? (
+                  <p className="text-xs text-slate-500">Add at least 2 services for this package.</p>
+                ) : null}
+                {newServicePackageItems.length > 0 ? (
+                  <div className="hidden gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:grid sm:grid-cols-[1fr_140px_auto]">
+                    <p>Service</p>
+                    <p>Days To Next</p>
+                    <p>Action</p>
+                  </div>
+                ) : null}
+                {newServicePackageItems.map((item, index) => (
+                  <div key={`new-package-item-${index}`} className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
+                    <ComboBox
+                      options={selectablePackageServices.map((service) => ({
+                        value: service.id,
+                        label: `${service.name} - ${formatPrice(service.price)}`,
+                      }))}
+                      value={item.serviceId}
+                      onValueChange={(value) => updateNewPackageItem(index, "serviceId", value)}
+                      placeholder="Select service"
+                      disabled={isAdding}
+                    />
+                    {index < newServicePackageItems.length - 1 ? (
+                      <Input
+                        type="number"
+                        min="0"
+                        max="365"
+                        step="1"
+                        value={item.intervalDays}
+                        onChange={(event) => updateNewPackageItem(index, "intervalDays", event.target.value)}
+                        placeholder="Days to next"
+                        disabled={isAdding}
+                      />
+                    ) : (
+                      <div className="flex h-10 items-center rounded-md border border-slate-200 bg-slate-50 px-3 text-xs text-slate-500">
+                        Last session
+                      </div>
+                    )}
+                    <Button type="button" variant="destructive" size="sm" onClick={() => removeNewPackageItem(index)} disabled={isAdding}>
+                      Remove
+                    </Button>
+                  </div>
                 ))}
-              </select>
+                <div className="space-y-1 rounded-md bg-slate-50 p-2 text-sm text-slate-700">
+                  <p>Auto Total: {formatPrice(newPackageBasePrice)}</p>
+                  <Label htmlFor="add-package-override" className="text-xs font-medium text-slate-600">Override Package Price (optional)</Label>
+                  <Input
+                    id="add-package-override"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={newServicePackageOverridePrice}
+                    onChange={(event) => setNewServicePackageOverridePrice(event.target.value)}
+                    placeholder="Leave blank to use auto total"
+                    disabled={isAdding}
+                  />
+                </div>
+              </div>
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="add-service-downpayment">Downpayment Required (%)</Label>
-              <Input
-                id="add-service-downpayment"
-                type="number"
-                min="0"
-                max="100"
-                step="1"
-                value={newServiceDownpayment}
-                onChange={(event) => setNewServiceDownpayment(event.target.value)}
-                placeholder="50"
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setIsAddPackageOpen(false)} disabled={isAdding}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setNewServiceIsPackage(true);
+                  void addService();
+                }}
                 disabled={isAdding}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setIsAddOpen(false)} disabled={isAdding}>
-              Cancel
-            </Button>
-            <Button type="button" onClick={addService} disabled={isAdding}>
-              {isAdding ? "Adding..." : "Create Service"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              >
+                {isAdding ? "Adding..." : "Create Package"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* legacy add modal removed in favor of separate Add Service/Add Package modals */}
 
       <div className="space-y-3 md:hidden">
         {isLoadingServices ? (
@@ -567,6 +941,9 @@ export default function AdminServicesManager({ branches }: Props) {
               return (
                 <article key={service.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <p className="text-lg font-semibold text-slate-900">{service.name}</p>
+                  <p className="mt-1 text-xs font-medium uppercase tracking-wide text-slate-500">
+                    {service.isPackage ? `Package (${service.packageItems?.length ?? 0} services)` : "Single Service"}
+                  </p>
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
@@ -580,7 +957,10 @@ export default function AdminServicesManager({ branches }: Props) {
                     />
                   </div>
                   <p className="mt-1 text-sm text-slate-600">{formatPrice(service.price)}</p>
-                  <p className="mt-1 text-sm text-slate-600">{formatDuration(service.durationMinutes)}</p>
+                  {service.isPackage ? (
+                    <p className="mt-1 text-xs text-slate-500">Auto total: {formatPrice(Number(service.packageBasePrice ?? 0))}</p>
+                  ) : null}
+                  <p className="mt-1 text-sm text-slate-600">{service.isPackage ? "-" : formatDuration(service.durationMinutes)}</p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <Button variant="outline" size="sm" onClick={() => openEdit(service)} disabled={isBusy}>
                       Edit
@@ -600,6 +980,7 @@ export default function AdminServicesManager({ branches }: Props) {
           <TableHeader>
             <TableRow>
               <TableHead>Service</TableHead>
+              <TableHead>Type</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Price</TableHead>
               <TableHead>Length</TableHead>
@@ -609,7 +990,7 @@ export default function AdminServicesManager({ branches }: Props) {
           <TableBody>
             {isLoadingServices ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-slate-500">
+                <TableCell colSpan={6} className="text-center text-slate-500">
                   Loading services...
                 </TableCell>
               </TableRow>
@@ -617,7 +998,7 @@ export default function AdminServicesManager({ branches }: Props) {
 
             {!isLoadingServices && services.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center text-slate-500">
+                <TableCell colSpan={6} className="text-center text-slate-500">
                   No services for this branch yet.
                 </TableCell>
               </TableRow>
@@ -629,6 +1010,9 @@ export default function AdminServicesManager({ branches }: Props) {
                   return (
                     <TableRow key={service.id}>
                       <TableCell className="font-medium">{service.name}</TableCell>
+                      <TableCell className="text-sm text-slate-600">
+                        {service.isPackage ? `Package (${service.packageItems?.length ?? 0})` : "Service"}
+                      </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-3">
                           <Switch
@@ -640,8 +1024,15 @@ export default function AdminServicesManager({ branches }: Props) {
                           <span className="text-sm text-slate-600">{formatStatus(service.enabled)}</span>
                         </div>
                       </TableCell>
-                      <TableCell>{formatPrice(service.price)}</TableCell>
-                      <TableCell>{formatDuration(service.durationMinutes)}</TableCell>
+                      <TableCell>
+                        <div className="space-y-1">
+                          <p>{formatPrice(service.price)}</p>
+                          {service.isPackage ? (
+                            <p className="text-xs text-slate-500">Auto total: {formatPrice(Number(service.packageBasePrice ?? 0))}</p>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>{service.isPackage ? "-" : formatDuration(service.durationMinutes)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-2">
                           <Button variant="outline" size="sm" onClick={() => openEdit(service)} disabled={isBusy}>
@@ -661,7 +1052,7 @@ export default function AdminServicesManager({ branches }: Props) {
       </div>
 
       <Dialog open={isEditOpen} onOpenChange={(open) => (!open ? closeEdit() : setIsEditOpen(true))}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit Service</DialogTitle>
             <DialogDescription>Update service details and pricing.</DialogDescription>
@@ -685,25 +1076,30 @@ export default function AdminServicesManager({ branches }: Props) {
                 step="0.01"
                 value={editingServicePrice}
                 onChange={(event) => setEditingServicePrice(event.target.value)}
-                disabled={busyServiceId === selectedService?.id}
+                disabled={busyServiceId === selectedService?.id || editingServiceIsPackage}
               />
+              {editingServiceIsPackage ? (
+                <p className="text-xs text-slate-500">Package price is auto-computed from selected services below.</p>
+              ) : null}
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor="edit-service-duration">Procedure Length</Label>
-              <select
-                id="edit-service-duration"
-                value={editingServiceDuration}
-                onChange={(event) => setEditingServiceDuration(event.target.value)}
-                className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
-                disabled={busyServiceId === selectedService?.id}
-              >
-                {durationOptions.map((minutes) => (
-                  <option key={minutes} value={minutes}>
-                    {minutes} minutes
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!editingServiceIsPackage ? (
+              <div className="grid gap-2">
+                <Label htmlFor="edit-service-duration">Procedure Length</Label>
+                <select
+                  id="edit-service-duration"
+                  value={editingServiceDuration}
+                  onChange={(event) => setEditingServiceDuration(event.target.value)}
+                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  disabled={busyServiceId === selectedService?.id}
+                >
+                  {durationOptions.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes} minutes
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
             <div className="grid gap-2">
               <Label htmlFor="edit-service-downpayment">Downpayment Required (%)</Label>
               <Input
@@ -717,6 +1113,96 @@ export default function AdminServicesManager({ branches }: Props) {
                 disabled={busyServiceId === selectedService?.id}
               />
             </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3">
+              <div className="space-y-1">
+                <Label htmlFor="edit-service-package">Service Type: Package</Label>
+                <p className="text-sm text-slate-500">Bundle multiple services with interval days.</p>
+              </div>
+              <Switch
+                id="edit-service-package"
+                checked={editingServiceIsPackage}
+                onCheckedChange={(checked) => {
+                  setEditingServiceIsPackage(checked);
+                  if (!checked) {
+                    setEditingServicePackageItems([]);
+                    setEditingServicePackageOverridePrice("");
+                  }
+                }}
+                disabled={busyServiceId === selectedService?.id}
+              />
+            </div>
+            {editingServiceIsPackage ? (
+              <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-medium text-slate-700">Package Services</p>
+                  <Button type="button" variant="outline" size="sm" onClick={addEditPackageItem} disabled={busyServiceId === selectedService?.id}>
+                    Add Item
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Select each service in order and set days until the next session (use 0 for same day).
+                </p>
+                {editingServicePackageItems.length === 0 ? (
+                  <p className="text-xs text-slate-500">Add at least 2 services for this package.</p>
+                ) : null}
+                {editingServicePackageItems.length > 0 ? (
+                  <div className="hidden gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500 sm:grid sm:grid-cols-[1fr_140px_auto]">
+                    <p>Service</p>
+                    <p>Days To Next</p>
+                    <p>Action</p>
+                  </div>
+                ) : null}
+                {editingServicePackageItems.map((item, index) => (
+                  <div key={`edit-package-item-${index}`} className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
+                    <ComboBox
+                      options={selectablePackageServices
+                        .filter((service) => service.id !== selectedService?.id)
+                        .map((service) => ({
+                          value: service.id,
+                          label: `${service.name} - ${formatPrice(service.price)}`,
+                        }))}
+                      value={item.serviceId}
+                      onValueChange={(value) => updateEditPackageItem(index, "serviceId", value)}
+                      placeholder="Select service"
+                      disabled={busyServiceId === selectedService?.id}
+                    />
+                    {index < editingServicePackageItems.length - 1 ? (
+                      <Input
+                        type="number"
+                        min="0"
+                        max="365"
+                        step="1"
+                        value={item.intervalDays}
+                        onChange={(event) => updateEditPackageItem(index, "intervalDays", event.target.value)}
+                        placeholder="Days to next"
+                        disabled={busyServiceId === selectedService?.id}
+                      />
+                    ) : (
+                      <div className="flex h-10 items-center rounded-md border border-slate-200 bg-slate-50 px-3 text-xs text-slate-500">
+                        Last session
+                      </div>
+                    )}
+                    <Button type="button" variant="destructive" size="sm" onClick={() => removeEditPackageItem(index)} disabled={busyServiceId === selectedService?.id}>
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+                <div className="space-y-1 rounded-md bg-slate-50 p-2 text-sm text-slate-700">
+                  <p>Auto Total: {formatPrice(editPackageBasePrice)}</p>
+                  <Label htmlFor="edit-package-override" className="text-xs font-medium text-slate-600">Override Package Price (optional)</Label>
+                  <Input
+                    id="edit-package-override"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editingServicePackageOverridePrice}
+                    onChange={(event) => setEditingServicePackageOverridePrice(event.target.value)}
+                    placeholder="Leave blank to use auto total"
+                    disabled={busyServiceId === selectedService?.id}
+                  />
+                </div>
+              </div>
+            ) : null}
             <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3">
               <div className="space-y-1">
                 <Label htmlFor="edit-service-enabled">Service Status</Label>
@@ -743,7 +1229,7 @@ export default function AdminServicesManager({ branches }: Props) {
       </Dialog>
 
       <Dialog open={isDeleteOpen} onOpenChange={(open) => (!open ? closeDelete() : setIsDeleteOpen(true))}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Delete Service</DialogTitle>
             <DialogDescription>

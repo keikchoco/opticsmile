@@ -180,7 +180,301 @@ function bookingWindowEnd() {
   return new Date(now.getFullYear(), now.getMonth() + 2, now.getDate(), 23, 59, 59, 999);
 }
 
-function isAllowedBookingDate(date: Date) {
+type BranchSchedule = {
+  closedWeekdays: number[];
+  closedDates: string[];
+  openDates: string[];
+  specificOverrides: Array<{
+    date: string;
+    status: "open" | "closed";
+    openingTime: string | null;
+    closingTime: string | null;
+  }>;
+  openingTime: string;
+  closingTime: string;
+};
+
+const DEFAULT_BRANCH_SCHEDULE: BranchSchedule = {
+  closedWeekdays: [0],
+  closedDates: [],
+  openDates: [],
+  specificOverrides: [],
+  openingTime: "09:00",
+  closingTime: "17:00",
+};
+
+function parseScheduleTimeToMinutes(value: string) {
+  if (!/^\d{2}:\d{2}$/.test(value)) {
+    return null;
+  }
+
+  const [hourRaw, minuteRaw] = value.split(":");
+  const hour = Number(hourRaw);
+  const minute = Number(minuteRaw);
+
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) {
+    return null;
+  }
+
+  if (hour < 0 || hour > 23 || (minute !== 0 && minute !== 30)) {
+    return null;
+  }
+
+  return hour * 60 + minute;
+}
+
+function normalizeBranchSchedule(raw: {
+  closed_weekdays?: unknown;
+  closed_dates?: unknown;
+  open_dates?: unknown;
+  specific_overrides?: unknown;
+  opening_time?: unknown;
+  closing_time?: unknown;
+} | null | undefined): BranchSchedule {
+  const closedWeekdays = Array.isArray(raw?.closed_weekdays)
+    ? Array.from(new Set(
+        raw.closed_weekdays
+          .map((value) => Number(value))
+          .filter((value) => Number.isInteger(value) && value >= 0 && value <= 6),
+      )).sort((a, b) => a - b)
+    : DEFAULT_BRANCH_SCHEDULE.closedWeekdays;
+
+  const legacyClosedDates = Array.isArray(raw?.closed_dates)
+    ? Array.from(new Set(
+        raw.closed_dates
+          .map((value) => String(value ?? "").trim())
+          .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)),
+      )).sort()
+    : DEFAULT_BRANCH_SCHEDULE.closedDates;
+
+  const legacyOpenDates = Array.isArray(raw?.open_dates)
+    ? Array.from(new Set(
+        raw.open_dates
+          .map((value) => String(value ?? "").trim())
+          .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)),
+      )).sort()
+    : DEFAULT_BRANCH_SCHEDULE.openDates;
+
+  const specificMap = new Map<string, {
+    date: string;
+    status: "open" | "closed";
+    openingTime: string | null;
+    closingTime: string | null;
+  }>();
+
+  if (Array.isArray(raw?.specific_overrides)) {
+    for (const item of raw.specific_overrides) {
+      const row = item as {
+        date?: unknown;
+        status?: unknown;
+        opening_time?: unknown;
+        closing_time?: unknown;
+      };
+      const date = String(row.date ?? "").trim();
+      const status = String(row.status ?? "").trim().toLowerCase();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !parseDateOnly(date)) {
+        continue;
+      }
+      if (status !== "open" && status !== "closed") {
+        continue;
+      }
+
+      const openingTime = typeof row.opening_time === "string" ? row.opening_time.trim() : "";
+      const closingTime = typeof row.closing_time === "string" ? row.closing_time.trim() : "";
+
+      specificMap.set(date, {
+        date,
+        status,
+        openingTime: openingTime || null,
+        closingTime: closingTime || null,
+      });
+    }
+  }
+
+  for (const date of legacyClosedDates) {
+    if (!specificMap.has(date)) {
+      specificMap.set(date, { date, status: "closed", openingTime: null, closingTime: null });
+    }
+  }
+  for (const date of legacyOpenDates) {
+    specificMap.set(date, { date, status: "open", openingTime: null, closingTime: null });
+  }
+
+  const specificOverrides = Array.from(specificMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const closedDates = specificOverrides.filter((item) => item.status === "closed").map((item) => item.date);
+  const openDates = specificOverrides.filter((item) => item.status === "open").map((item) => item.date);
+
+  const openingTimeRaw = String(raw?.opening_time ?? DEFAULT_BRANCH_SCHEDULE.openingTime).trim();
+  const closingTimeRaw = String(raw?.closing_time ?? DEFAULT_BRANCH_SCHEDULE.closingTime).trim();
+
+  const openingMinutes = parseScheduleTimeToMinutes(openingTimeRaw);
+  const closingMinutes = parseScheduleTimeToMinutes(closingTimeRaw);
+
+  const openingTime = openingMinutes === null ? DEFAULT_BRANCH_SCHEDULE.openingTime : openingTimeRaw;
+  const closingTime = closingMinutes === null ? DEFAULT_BRANCH_SCHEDULE.closingTime : closingTimeRaw;
+  const safeOpeningMinutes = openingMinutes === null ? parseScheduleTimeToMinutes(DEFAULT_BRANCH_SCHEDULE.openingTime) ?? 540 : openingMinutes;
+  const safeClosingMinutes = closingMinutes === null ? parseScheduleTimeToMinutes(DEFAULT_BRANCH_SCHEDULE.closingTime) ?? 1020 : closingMinutes;
+
+  if (safeClosingMinutes - safeOpeningMinutes < 30) {
+    return {
+      closedWeekdays,
+      closedDates,
+      openDates,
+      specificOverrides,
+      openingTime: DEFAULT_BRANCH_SCHEDULE.openingTime,
+      closingTime: DEFAULT_BRANCH_SCHEDULE.closingTime,
+    };
+  }
+
+  return {
+    closedWeekdays,
+    closedDates,
+    openDates,
+    specificOverrides,
+    openingTime,
+    closingTime,
+  };
+}
+
+function validateBranchScheduleInput(input: BranchSchedule) {
+  const openingMinutes = parseScheduleTimeToMinutes(input.openingTime);
+  const closingMinutes = parseScheduleTimeToMinutes(input.closingTime);
+
+  if (openingMinutes === null || closingMinutes === null) {
+    throw new Error("Operating hours must be valid 30-minute time values (HH:mm).");
+  }
+
+  if (closingMinutes - openingMinutes < 30) {
+    throw new Error("Closing time must be at least 30 minutes after opening time.");
+  }
+
+  for (const value of input.closedWeekdays) {
+    if (!Number.isInteger(value) || value < 0 || value > 6) {
+      throw new Error("Closed weekdays must be numbers between 0 (Sunday) and 6 (Saturday).");
+    }
+  }
+
+  for (const value of input.closedDates) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new Error("Closed dates must use YYYY-MM-DD format.");
+    }
+    if (!parseDateOnly(value)) {
+      throw new Error("Closed dates contain an invalid calendar date.");
+    }
+  }
+
+  for (const value of input.openDates) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new Error("Open dates must use YYYY-MM-DD format.");
+    }
+    if (!parseDateOnly(value)) {
+      throw new Error("Open dates contain an invalid calendar date.");
+    }
+  }
+
+  for (const override of input.specificOverrides) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(override.date) || !parseDateOnly(override.date)) {
+      throw new Error("Specific date overrides must use valid YYYY-MM-DD dates.");
+    }
+
+    if (override.status !== "open" && override.status !== "closed") {
+      throw new Error("Specific date override status must be either open or closed.");
+    }
+
+    if (override.status === "open") {
+      const hasOpeningTime = Boolean(override.openingTime);
+      const hasClosingTime = Boolean(override.closingTime);
+      if (hasOpeningTime !== hasClosingTime) {
+        throw new Error("Open date overrides must provide both opening and closing time, or neither.");
+      }
+
+      if (hasOpeningTime && hasClosingTime) {
+        const overrideOpenMinutes = parseScheduleTimeToMinutes(String(override.openingTime));
+        const overrideCloseMinutes = parseScheduleTimeToMinutes(String(override.closingTime));
+        if (overrideOpenMinutes === null || overrideCloseMinutes === null) {
+          throw new Error("Override hours must be valid 30-minute time values (HH:mm).");
+        }
+        if (overrideCloseMinutes - overrideOpenMinutes < 30) {
+          throw new Error("Override closing time must be at least 30 minutes after opening time.");
+        }
+      }
+    }
+  }
+}
+
+function toDateOnlyIso(value: Date) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+async function getBranchScheduleByObjectId(db: Awaited<ReturnType<typeof getDb>>, branchId: ObjectId): Promise<BranchSchedule> {
+  const branch = await db.collection("branches").findOne(
+    { _id: branchId },
+    { projection: { closed_weekdays: 1, closed_dates: 1, open_dates: 1, specific_overrides: 1, opening_time: 1, closing_time: 1 } },
+  );
+
+  return normalizeBranchSchedule((branch as {
+    closed_weekdays?: unknown;
+    closed_dates?: unknown;
+    open_dates?: unknown;
+    specific_overrides?: unknown;
+    opening_time?: unknown;
+    closing_time?: unknown;
+  } | null) ?? null);
+}
+
+function getDaySchedule(date: Date, schedule: BranchSchedule) {
+  const dateOnly = toDateOnlyIso(date);
+  const override = schedule.specificOverrides.find((item) => item.date === dateOnly);
+  if (override) {
+    if (override.status === "closed") {
+      return {
+        isOpen: false,
+        openingTime: schedule.openingTime,
+        closingTime: schedule.closingTime,
+      };
+    }
+
+    const overrideOpenMinutes = override.openingTime ? parseScheduleTimeToMinutes(override.openingTime) : null;
+    const overrideCloseMinutes = override.closingTime ? parseScheduleTimeToMinutes(override.closingTime) : null;
+    const hasValidOverrideHours =
+      overrideOpenMinutes !== null &&
+      overrideCloseMinutes !== null &&
+      overrideCloseMinutes - overrideOpenMinutes >= 30;
+
+    return {
+      isOpen: true,
+      openingTime: hasValidOverrideHours ? override.openingTime : schedule.openingTime,
+      closingTime: hasValidOverrideHours ? override.closingTime : schedule.closingTime,
+    };
+  }
+
+  if (schedule.closedWeekdays.includes(date.getDay())) {
+    return {
+      isOpen: false,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
+    };
+  }
+
+  if (schedule.closedDates.includes(dateOnly)) {
+    return {
+      isOpen: false,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
+    };
+  }
+
+  return {
+    isOpen: true,
+    openingTime: schedule.openingTime,
+    closingTime: schedule.closingTime,
+  };
+}
+
+function isAllowedBookingDate(date: Date, schedule: BranchSchedule) {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
@@ -188,30 +482,39 @@ function isAllowedBookingDate(date: Date) {
     return false;
   }
 
-  if (date.getDay() === 0) {
+  if (date.getTime() > bookingWindowEnd().getTime()) {
     return false;
   }
 
-  return date.getTime() <= bookingWindowEnd().getTime();
+  return getDaySchedule(date, schedule).isOpen;
 }
 
-function buildClinicTimeSlots(date: string) {
+function buildClinicTimeSlots(date: string, schedule: BranchSchedule) {
   const parsedDate = parseDateOnly(date);
   if (!parsedDate) {
     return [];
   }
 
-  if (!isAllowedBookingDate(parsedDate)) {
+  if (!isAllowedBookingDate(parsedDate, schedule)) {
+    return [];
+  }
+
+  const daySchedule = getDaySchedule(parsedDate, schedule);
+  if (!daySchedule.isOpen) {
+    return [];
+  }
+
+  const openingMinutes = parseScheduleTimeToMinutes(daySchedule.openingTime);
+  const closingMinutes = parseScheduleTimeToMinutes(daySchedule.closingTime);
+  if (openingMinutes === null || closingMinutes === null || closingMinutes - openingMinutes < 30) {
     return [];
   }
 
   const slots: string[] = [];
-  for (let hour = 9; hour <= 16; hour += 1) {
-    for (const minute of [0, 30]) {
-      const hourString = String(hour).padStart(2, "0");
-      const minuteString = String(minute).padStart(2, "0");
-      slots.push(`${date}T${hourString}:${minuteString}`);
-    }
+  for (let minuteOffset = openingMinutes; minuteOffset < closingMinutes; minuteOffset += 30) {
+    const hourString = String(Math.floor(minuteOffset / 60)).padStart(2, "0");
+    const minuteString = String(minuteOffset % 60).padStart(2, "0");
+    slots.push(`${date}T${hourString}:${minuteString}`);
   }
 
   return slots;
@@ -226,6 +529,44 @@ function addMinutes(slot: string, minutes: number) {
   const hour = String(value.getHours()).padStart(2, "0");
   const minute = String(value.getMinutes()).padStart(2, "0");
   return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+function shiftSlotByDays(slot: string, days: number) {
+  const date = new Date(slot);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  date.setDate(date.getDate() + days);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hour}:${minute}`;
+}
+
+function shiftToNextAllowedBookingDay(slot: string, schedule: BranchSchedule) {
+  const date = new Date(slot);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  for (let attempts = 0; attempts < 31; attempts += 1) {
+    const dayOnly = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    if (isAllowedBookingDate(dayOnly, schedule)) {
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, "0");
+      const day = String(date.getDate()).padStart(2, "0");
+      const hour = String(date.getHours()).padStart(2, "0");
+      const minute = String(date.getMinutes()).padStart(2, "0");
+      return `${year}-${month}-${day}T${hour}:${minute}`;
+    }
+
+    date.setDate(date.getDate() + 1);
+  }
+
+  return null;
 }
 
 function expandOccupiedSlots(startSlot: string, durationMinutes: number) {
@@ -316,11 +657,25 @@ export async function branchesAll() {
     .toArray();
   return rows.map((row) => {
     const mapped = mapId(row as { _id: ObjectId; name?: string; address?: string; phone?: string });
+    const schedule = normalizeBranchSchedule(row as {
+      closed_weekdays?: unknown;
+      closed_dates?: unknown;
+      open_dates?: unknown;
+      specific_overrides?: unknown;
+      opening_time?: unknown;
+      closing_time?: unknown;
+    });
     return {
       ...mapped,
       name: String((row as { name?: string }).name ?? ""),
       address: String((row as { address?: string }).address ?? ""),
       phone: String((row as { phone?: string }).phone ?? ""),
+      closedWeekdays: schedule.closedWeekdays,
+      closedDates: schedule.closedDates,
+      openDates: schedule.openDates,
+      specificOverrides: schedule.specificOverrides,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
     };
   });
 }
@@ -409,6 +764,67 @@ export async function updateBranch(branchId: string, input: { name: string; addr
   return result.matchedCount > 0;
 }
 
+export async function updateBranchSchedule(
+  branchId: string,
+  input: {
+    closedWeekdays: number[];
+    closedDates: string[];
+    openDates: string[];
+    specificOverrides: Array<{
+      date: string;
+      status: "open" | "closed";
+      openingTime: string | null;
+      closingTime: string | null;
+    }>;
+    openingTime: string;
+    closingTime: string;
+  },
+) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(branchId);
+
+  if (!branchObjectId) {
+    throw new Error("Invalid branch ID.");
+  }
+
+  const normalized = normalizeBranchSchedule({
+    closed_weekdays: input.closedWeekdays,
+    closed_dates: input.closedDates,
+    open_dates: input.openDates,
+    specific_overrides: input.specificOverrides.map((item) => ({
+      date: item.date,
+      status: item.status,
+      opening_time: item.openingTime,
+      closing_time: item.closingTime,
+    })),
+    opening_time: input.openingTime,
+    closing_time: input.closingTime,
+  });
+
+  validateBranchScheduleInput(normalized);
+
+  const result = await db.collection("branches").updateOne(
+    { _id: branchObjectId, deleted_at: { $exists: false } },
+    {
+      $set: {
+        closed_weekdays: normalized.closedWeekdays,
+        closed_dates: normalized.closedDates,
+        open_dates: normalized.openDates,
+        specific_overrides: normalized.specificOverrides.map((item) => ({
+          date: item.date,
+          status: item.status,
+          opening_time: item.openingTime,
+          closing_time: item.closingTime,
+        })),
+        opening_time: normalized.openingTime,
+        closing_time: normalized.closingTime,
+      },
+    },
+  );
+
+  return result.matchedCount > 0;
+}
+
 export async function deleteBranch(branchId: string, deletedBy?: string) {
   const db = await getDb();
   const branchObjectId = asObjectId(branchId);
@@ -460,22 +876,117 @@ export async function servicesForBranch(branchId: string, options?: { includeDis
         permanently_deleted: { $ne: true },
         ...(includeDisabled ? {} : { enabled: { $ne: false } }),
       },
-      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1, enabled: 1 } },
+      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1, enabled: 1, is_package: 1, package_items: 1, package_base_price: 1, price_override: 1 } },
     )
     .sort({ name: 1 })
     .toArray();
 
   return rows.map((row) => {
-    const mapped = mapId(row as { _id: ObjectId; name?: string; price?: number; duration_minutes?: number; downpayment_percentage?: number; enabled?: boolean });
+    const typedRow = row as {
+      _id: ObjectId;
+      name?: string;
+      price?: number;
+      duration_minutes?: number;
+      downpayment_percentage?: number;
+      enabled?: boolean;
+      is_package?: boolean;
+      package_items?: Array<{ service_id?: ObjectId | string; interval_days?: number }>;
+      package_base_price?: number;
+      price_override?: boolean;
+    };
+    const mapped = mapId(typedRow);
     return {
       ...mapped,
-      name: String((row as { name?: string }).name ?? ""),
-      price: toNumber((row as { price?: number }).price),
-      durationMinutes: toNumber((row as { duration_minutes?: number }).duration_minutes ?? 30),
-      downpaymentPercentage: toNumber((row as { downpayment_percentage?: number }).downpayment_percentage ?? 50),
-      enabled: (row as { enabled?: boolean }).enabled !== false,
+      name: String(typedRow.name ?? ""),
+      price: toNumber(typedRow.price),
+      durationMinutes: toNumber(typedRow.duration_minutes ?? 30),
+      downpaymentPercentage: toNumber(typedRow.downpayment_percentage ?? 50),
+      enabled: typedRow.enabled !== false,
+      isPackage: typedRow.is_package === true,
+      packageBasePrice: toNumber(typedRow.package_base_price),
+      priceOverridden: typedRow.price_override === true,
+      packageItems: Array.isArray(typedRow.package_items)
+        ? typedRow.package_items
+            .map((item) => {
+              const serviceId = objectIdOrNull(item?.service_id);
+              const intervalDays = Number(item?.interval_days ?? 0);
+              if (!serviceId || !Number.isInteger(intervalDays) || intervalDays < 0) {
+                return null;
+              }
+              return { serviceId, intervalDays };
+            })
+            .filter((item): item is { serviceId: string; intervalDays: number } => Boolean(item))
+        : [],
     };
   });
+}
+
+async function resolvePackageItems(input: {
+  db: Awaited<ReturnType<typeof getDb>>;
+  branchObjectId: ObjectId;
+  branchId: string;
+  packageItems: Array<{ serviceId: string; intervalDays: number }>;
+  currentServiceId?: ObjectId;
+}) {
+  if (input.packageItems.length < 2) {
+    throw new Error("Package must include at least 2 services.");
+  }
+
+  const normalizedItems = input.packageItems.map((item) => {
+    const serviceObjectId = asObjectId(item.serviceId);
+    const intervalDays = Number(item.intervalDays);
+    if (!serviceObjectId) {
+      throw new Error("Package contains an invalid service ID.");
+    }
+    if (!Number.isInteger(intervalDays) || intervalDays < 0 || intervalDays > 365) {
+      throw new Error("Package interval days must be between 0 and 365.");
+    }
+    if (input.currentServiceId && serviceObjectId.equals(input.currentServiceId)) {
+      throw new Error("A package cannot include itself.");
+    }
+    return { serviceObjectId, intervalDays };
+  });
+
+  const uniqueIds = Array.from(new Set(normalizedItems.map((item) => item.serviceObjectId.toHexString()))).map((id) => new ObjectId(id));
+
+  const serviceDocs = await input.db
+    .collection("services")
+    .find(
+      {
+        _id: { $in: uniqueIds },
+        branch_id: { $in: [input.branchObjectId, input.branchId] },
+        deleted_at: { $exists: false },
+        permanently_deleted: { $ne: true },
+        is_package: { $ne: true },
+      },
+      { projection: { price: 1, name: 1 } },
+    )
+    .toArray();
+
+  if (serviceDocs.length !== uniqueIds.length) {
+    throw new Error("Some package services are missing, deleted, or invalid.");
+  }
+
+  const priceById = new Map<string, number>();
+  for (const doc of serviceDocs) {
+    const typed = doc as { _id: ObjectId; price?: number };
+    priceById.set(typed._id.toHexString(), toNumber(typed.price));
+  }
+
+  let packageBasePrice = 0;
+  const storedItems = normalizedItems.map((item) => {
+    const serviceIdHex = item.serviceObjectId.toHexString();
+    packageBasePrice += Math.max(0, Number(priceById.get(serviceIdHex) ?? 0));
+    return {
+      service_id: item.serviceObjectId,
+      interval_days: item.intervalDays,
+    };
+  });
+
+  return {
+    packageItems: storedItems,
+    packageBasePrice: Number(packageBasePrice.toFixed(2)),
+  };
 }
 
 export async function createServiceForBranch(input: {
@@ -484,6 +995,9 @@ export async function createServiceForBranch(input: {
   price: number;
   durationMinutes: number;
   downpaymentPercentage?: number;
+  isPackage?: boolean;
+  packageItems?: Array<{ serviceId: string; intervalDays: number }>;
+  packagePriceOverride?: number | null;
 }) {
   const db = await getDb();
   const branchObjectId = asObjectId(input.branchId);
@@ -491,6 +1005,12 @@ export async function createServiceForBranch(input: {
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
   const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
+  const normalizedIsPackage = input.isPackage === true;
+  const normalizedPackageItems = Array.isArray(input.packageItems) ? input.packageItems : [];
+  const normalizedPackagePriceOverride =
+    input.packagePriceOverride === null || input.packagePriceOverride === undefined
+      ? null
+      : Number(input.packagePriceOverride);
 
   if (!branchObjectId) {
     throw new Error("Invalid branch ID.");
@@ -504,12 +1024,19 @@ export async function createServiceForBranch(input: {
     throw new Error("Service price must be greater than 0.");
   }
 
-  if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
+  if (!normalizedIsPackage && (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0)) {
     throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
   if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
     throw new Error("Downpayment percentage must be between 0 and 100.");
+  }
+
+  if (
+    normalizedPackagePriceOverride !== null &&
+    (!Number.isFinite(normalizedPackagePriceOverride) || normalizedPackagePriceOverride <= 0)
+  ) {
+    throw new Error("Package price override must be greater than 0.");
   }
 
   const branchExists = await db.collection("branches").countDocuments({ _id: branchObjectId }, { limit: 1 });
@@ -527,20 +1054,51 @@ export async function createServiceForBranch(input: {
     throw new Error("A service with this name already exists for the selected branch.");
   }
 
+  const packageDetails = normalizedIsPackage
+    ? await resolvePackageItems({
+        db,
+        branchObjectId,
+        branchId: input.branchId,
+        packageItems: normalizedPackageItems,
+      })
+    : null;
+
+  const finalPrice = normalizedIsPackage
+    ? Number((normalizedPackagePriceOverride ?? packageDetails?.packageBasePrice ?? 0).toFixed(2))
+    : normalizedPrice;
+
+  if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
+    throw new Error("Service price must be greater than 0.");
+  }
+
   const result = await db.collection("services").insertOne({
     branch_id: branchObjectId,
     name: trimmedName,
-    price: normalizedPrice,
-    duration_minutes: normalizedDurationMinutes,
+    price: finalPrice,
+    duration_minutes: normalizedIsPackage ? 30 : normalizedDurationMinutes,
     downpayment_percentage: normalizedDownpaymentPercentage,
     enabled: true,
+    is_package: normalizedIsPackage,
+    package_items: packageDetails?.packageItems ?? [],
+    package_base_price: packageDetails?.packageBasePrice ?? 0,
+    price_override: normalizedIsPackage ? normalizedPackagePriceOverride !== null : false,
   });
   return result.insertedId.toHexString();
 }
 
 export async function updateServiceForBranch(
   serviceId: string,
-  input: { branchId: string; name: string; price: number; durationMinutes: number; downpaymentPercentage?: number; enabled?: boolean },
+  input: {
+    branchId: string;
+    name: string;
+    price: number;
+    durationMinutes: number;
+    downpaymentPercentage?: number;
+    enabled?: boolean;
+    isPackage?: boolean;
+    packageItems?: Array<{ serviceId: string; intervalDays: number }>;
+    packagePriceOverride?: number | null;
+  },
 ) {
   const db = await getDb();
   const serviceObjectId = asObjectId(serviceId);
@@ -550,6 +1108,12 @@ export async function updateServiceForBranch(
   const normalizedDurationMinutes = Number(input.durationMinutes);
   const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
   const normalizedEnabled = input.enabled === undefined ? undefined : Boolean(input.enabled);
+  const normalizedIsPackage = input.isPackage === true;
+  const normalizedPackageItems = Array.isArray(input.packageItems) ? input.packageItems : [];
+  const normalizedPackagePriceOverride =
+    input.packagePriceOverride === null || input.packagePriceOverride === undefined
+      ? null
+      : Number(input.packagePriceOverride);
 
   if (!serviceObjectId) {
     throw new Error("Invalid service ID.");
@@ -567,12 +1131,19 @@ export async function updateServiceForBranch(
     throw new Error("Service price must be greater than 0.");
   }
 
-  if (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0) {
+  if (!normalizedIsPackage && (!Number.isInteger(normalizedDurationMinutes) || normalizedDurationMinutes <= 0 || normalizedDurationMinutes % 30 !== 0)) {
     throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
   if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
     throw new Error("Downpayment percentage must be between 0 and 100.");
+  }
+
+  if (
+    normalizedPackagePriceOverride !== null &&
+    (!Number.isFinite(normalizedPackagePriceOverride) || normalizedPackagePriceOverride <= 0)
+  ) {
+    throw new Error("Package price override must be greater than 0.");
   }
 
   const duplicate = await db.collection("services").findOne({
@@ -586,6 +1157,24 @@ export async function updateServiceForBranch(
     throw new Error("A service with this name already exists for the selected branch.");
   }
 
+  const packageDetails = normalizedIsPackage
+    ? await resolvePackageItems({
+        db,
+        branchObjectId,
+        branchId: input.branchId,
+        packageItems: normalizedPackageItems,
+        currentServiceId: serviceObjectId,
+      })
+    : null;
+
+  const finalPrice = normalizedIsPackage
+    ? Number((normalizedPackagePriceOverride ?? packageDetails?.packageBasePrice ?? 0).toFixed(2))
+    : normalizedPrice;
+
+  if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
+    throw new Error("Service price must be greater than 0.");
+  }
+
   const result = await db.collection("services").updateOne(
     {
       _id: serviceObjectId,
@@ -595,9 +1184,13 @@ export async function updateServiceForBranch(
     {
       $set: {
         name: trimmedName,
-        price: normalizedPrice,
-        duration_minutes: normalizedDurationMinutes,
+        price: finalPrice,
+        duration_minutes: normalizedIsPackage ? 30 : normalizedDurationMinutes,
         downpayment_percentage: normalizedDownpaymentPercentage,
+        is_package: normalizedIsPackage,
+        package_items: packageDetails?.packageItems ?? [],
+        package_base_price: packageDetails?.packageBasePrice ?? 0,
+        price_override: normalizedIsPackage ? normalizedPackagePriceOverride !== null : false,
         ...(normalizedEnabled === undefined ? {} : { enabled: normalizedEnabled }),
       },
     },
@@ -791,56 +1384,16 @@ export async function createAppointment(input: {
   const patientId = asObjectId(input.patientId);
   const dentistId = asObjectId(input.dentistId);
   const branchId = asObjectId(input.branchId);
-  const serviceId = asObjectId(input.serviceId);
+  const selectedServiceId = asObjectId(input.serviceId);
 
-  if (!patientId || !dentistId || !branchId || !serviceId) {
+  if (!patientId || !dentistId || !branchId || !selectedServiceId) {
     throw new Error("Invalid identifiers supplied.");
   }
 
+  const branchSchedule = await getBranchScheduleByObjectId(db, branchId);
+
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.date)) {
     throw new Error("Invalid appointment date format.");
-  }
-
-  const slotDate = input.date.slice(0, 10);
-  const parsedSlotDate = parseDateOnly(slotDate);
-  if (!parsedSlotDate) {
-    throw new Error("Invalid appointment date.");
-  }
-
-  if (parsedSlotDate.getDay() === 0) {
-    throw new Error("Clinic is closed on Sundays.");
-  }
-
-  if (parsedSlotDate.getTime() > bookingWindowEnd().getTime()) {
-    throw new Error("You can only book up to 2 months in advance.");
-  }
-
-  const allowedSlots = buildClinicTimeSlots(slotDate);
-  if (!allowedSlots.includes(input.date)) {
-    throw new Error("Selected time is outside clinic operating hours.");
-  }
-
-  if (new Date(input.date).getTime() <= Date.now()) {
-    throw new Error("Please select a future time slot.");
-  }
-
-  const serviceDoc = await db.collection("services").findOne(
-    { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
-    { projection: { duration_minutes: 1, enabled: 1 } },
-  );
-
-  if (!serviceDoc) {
-    throw new Error("Selected service is not available in this branch.");
-  }
-
-  const serviceDurationMinutes = Number((serviceDoc as { duration_minutes?: number }).duration_minutes ?? 30);
-  if (!Number.isInteger(serviceDurationMinutes) || serviceDurationMinutes <= 0 || serviceDurationMinutes % 30 !== 0) {
-    throw new Error("Selected service has an invalid duration.");
-  }
-
-  const startSlotsForAppointment = expandOccupiedSlots(input.date, serviceDurationMinutes);
-  if (!startSlotsForAppointment.every((slot) => allowedSlots.includes(slot))) {
-    throw new Error("Selected time range is outside clinic operating hours.");
   }
 
   const dentistExistsInBranch = await db.collection("users").countDocuments(
@@ -856,62 +1409,215 @@ export async function createAppointment(input: {
     throw new Error("Selected dentist is not assigned to this branch.");
   }
 
-  const dayAppointments = await db
-    .collection("appointments")
-    .aggregate([
-      {
-        $match: {
-          dentist_id: dentistId,
-          permanently_deleted: { $ne: true },
-          status: { $ne: "cancelled" },
-          appointment_date: {
-            $gte: `${slotDate}T00:00`,
-            $lte: `${slotDate}T23:59`,
+  const createSingle = async (serviceId: ObjectId, date: string, packageMeta?: {
+    groupId: ObjectId;
+    packageServiceId: ObjectId;
+    sequenceNumber: number;
+    totalSessions: number;
+    intervalDays: number;
+  }) => {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(date)) {
+      throw new Error("Invalid appointment date format.");
+    }
+
+    const slotDate = date.slice(0, 10);
+    const parsedSlotDate = parseDateOnly(slotDate);
+    if (!parsedSlotDate) {
+      throw new Error("Invalid appointment date.");
+    }
+
+    if (!isAllowedBookingDate(parsedSlotDate, branchSchedule)) {
+      throw new Error("Selected date is outside clinic operating days or booking window.");
+    }
+
+    const allowedSlots = buildClinicTimeSlots(slotDate, branchSchedule);
+    if (!allowedSlots.includes(date)) {
+      throw new Error("Selected time is outside clinic operating hours.");
+    }
+
+    if (new Date(date).getTime() <= Date.now()) {
+      throw new Error("Please select a future time slot.");
+    }
+
+    const serviceDoc = await db.collection("services").findOne(
+      { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
+      { projection: { duration_minutes: 1, enabled: 1 } },
+    );
+
+    if (!serviceDoc) {
+      throw new Error("Selected service is not available in this branch.");
+    }
+
+    const serviceDurationMinutes = Number((serviceDoc as { duration_minutes?: number }).duration_minutes ?? 30);
+    if (!Number.isInteger(serviceDurationMinutes) || serviceDurationMinutes <= 0 || serviceDurationMinutes % 30 !== 0) {
+      throw new Error("Selected service has an invalid duration.");
+    }
+
+    const startSlotsForAppointment = expandOccupiedSlots(date, serviceDurationMinutes);
+    if (!startSlotsForAppointment.every((slot) => allowedSlots.includes(slot))) {
+      throw new Error("Selected time range is outside clinic operating hours.");
+    }
+
+    const dayAppointments = await db
+      .collection("appointments")
+      .aggregate([
+        {
+          $match: {
+            dentist_id: dentistId,
+            permanently_deleted: { $ne: true },
+            status: { $ne: "cancelled" },
+            appointment_date: {
+              $gte: `${slotDate}T00:00`,
+              $lte: `${slotDate}T23:59`,
+            },
           },
         },
-      },
-      {
-        $lookup: {
-          from: "services",
-          localField: "service_id",
-          foreignField: "_id",
-          as: "service_doc",
+        {
+          $lookup: {
+            from: "services",
+            localField: "service_id",
+            foreignField: "_id",
+            as: "service_doc",
+          },
         },
-      },
-      { $unwind: { path: "$service_doc", preserveNullAndEmptyArrays: true } },
-      { $project: { appointment_date: 1, duration_minutes: "$service_doc.duration_minutes" } },
-    ])
-    .toArray();
+        { $unwind: { path: "$service_doc", preserveNullAndEmptyArrays: true } },
+        { $project: { appointment_date: 1, duration_minutes: "$service_doc.duration_minutes" } },
+      ])
+      .toArray();
 
-  const occupied = new Set<string>();
-  for (const row of dayAppointments) {
-    const currentDate = String((row as { appointment_date?: string }).appointment_date ?? "").slice(0, 16);
-    if (!currentDate) {
-      continue;
+    const occupied = new Set<string>();
+    for (const row of dayAppointments) {
+      const currentDate = String((row as { appointment_date?: string }).appointment_date ?? "").slice(0, 16);
+      if (!currentDate) {
+        continue;
+      }
+      const duration = Number((row as { duration_minutes?: number }).duration_minutes ?? 30);
+      for (const slot of expandOccupiedSlots(currentDate, Number.isFinite(duration) ? duration : 30)) {
+        occupied.add(slot);
+      }
     }
-    const duration = Number((row as { duration_minutes?: number }).duration_minutes ?? 30);
-    for (const slot of expandOccupiedSlots(currentDate, Number.isFinite(duration) ? duration : 30)) {
-      occupied.add(slot);
+
+    if (startSlotsForAppointment.some((slot) => occupied.has(slot))) {
+      throw new Error("This slot is already taken.");
     }
+
+    const result = await db.collection("appointments").insertOne({
+      patient_id: patientId,
+      dentist_id: dentistId,
+      branch_id: branchId,
+      service_id: serviceId,
+      appointment_date: date,
+      status: "pending",
+      booking_for_name: input.patientDetails.name,
+      booking_for_relationship: input.patientDetails.relationship,
+      booking_for_notes: input.patientDetails.notes,
+      ...(packageMeta
+        ? {
+            package_booking_group_id: packageMeta.groupId,
+            package_source_service_id: packageMeta.packageServiceId,
+            package_sequence_number: packageMeta.sequenceNumber,
+            package_total_sessions: packageMeta.totalSessions,
+            package_interval_days: packageMeta.intervalDays,
+          }
+        : {}),
+    });
+
+    return result.insertedId.toHexString();
+  };
+
+  const selectedService = await db.collection("services").findOne(
+    { _id: selectedServiceId, branch_id: branchId, enabled: { $ne: false } },
+    { projection: { is_package: 1, package_items: 1 } },
+  );
+
+  if (!selectedService) {
+    throw new Error("Selected service is not available in this branch.");
   }
 
-  if (startSlotsForAppointment.some((slot) => occupied.has(slot))) {
-    throw new Error("This slot is already taken.");
+  if ((selectedService as { is_package?: boolean }).is_package !== true) {
+    return createSingle(selectedServiceId, input.date);
   }
 
-  const result = await db.collection("appointments").insertOne({
-    patient_id: patientId,
-    dentist_id: dentistId,
-    branch_id: branchId,
-    service_id: serviceId,
-    appointment_date: input.date,
-    status: "pending",
-    booking_for_name: input.patientDetails.name,
-    booking_for_relationship: input.patientDetails.relationship,
-    booking_for_notes: input.patientDetails.notes,
-  });
+  const packageItemsRaw = (selectedService as {
+    package_items?: Array<{ service_id?: ObjectId | string; interval_days?: number }>;
+  }).package_items;
 
-  return result.insertedId.toHexString();
+  const packageItems = Array.isArray(packageItemsRaw)
+    ? packageItemsRaw
+        .map((item) => {
+          const serviceId = item?.service_id instanceof ObjectId
+            ? item.service_id
+            : typeof item?.service_id === "string" && ObjectId.isValid(item.service_id)
+              ? new ObjectId(item.service_id)
+              : null;
+          const intervalDays = Number(item?.interval_days ?? 0);
+          if (!serviceId || !Number.isInteger(intervalDays) || intervalDays < 0 || intervalDays > 365) {
+            return null;
+          }
+          return { serviceId, intervalDays };
+        })
+        .filter((item): item is { serviceId: ObjectId; intervalDays: number } => Boolean(item))
+    : [];
+
+  if (packageItems.length === 0) {
+    throw new Error("Package has no valid services configured.");
+  }
+
+  const serviceIds = Array.from(new Set(packageItems.map((item) => item.serviceId.toHexString()))).map((id) => new ObjectId(id));
+  const validServicesCount = await db.collection("services").countDocuments(
+    {
+      _id: { $in: serviceIds },
+      branch_id: branchId,
+      enabled: { $ne: false },
+      deleted_at: { $exists: false },
+      permanently_deleted: { $ne: true },
+      is_package: { $ne: true },
+    },
+    { limit: serviceIds.length },
+  );
+
+  if (validServicesCount !== serviceIds.length) {
+    throw new Error("Package includes unavailable services.");
+  }
+
+  const groupId = new ObjectId();
+  const createdIds: string[] = [];
+
+  try {
+    for (let index = 0; index < packageItems.length; index += 1) {
+      const item = packageItems[index];
+      const baseScheduledDate = shiftSlotByDays(input.date, item.intervalDays);
+      if (!baseScheduledDate) {
+        throw new Error("Invalid appointment date format.");
+      }
+
+      const scheduledDate = shiftToNextAllowedBookingDay(baseScheduledDate, branchSchedule);
+      if (!scheduledDate) {
+        throw new Error("Unable to schedule package sessions within clinic booking days.");
+      }
+
+      const id = await createSingle(item.serviceId, scheduledDate, {
+        groupId,
+        packageServiceId: selectedServiceId,
+        sequenceNumber: index + 1,
+        totalSessions: packageItems.length,
+        intervalDays: item.intervalDays,
+      });
+      createdIds.push(id);
+    }
+  } catch (error) {
+    if (createdIds.length > 0) {
+      const rollbackIds = createdIds
+        .filter((id) => ObjectId.isValid(id))
+        .map((id) => new ObjectId(id));
+      if (rollbackIds.length > 0) {
+        await db.collection("appointments").deleteMany({ _id: { $in: rollbackIds } });
+      }
+    }
+    throw error;
+  }
+
+  return createdIds[0];
 }
 
 export async function availableSlotsForDentistByDate(input: {
@@ -946,6 +1652,8 @@ export async function availableSlotsForDentistByDate(input: {
     return [];
   }
 
+  const branchSchedule = await getBranchScheduleByObjectId(db, branchId);
+
   const serviceDoc = await db.collection("services").findOne(
     { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
     { projection: { duration_minutes: 1, enabled: 1 } },
@@ -960,7 +1668,7 @@ export async function availableSlotsForDentistByDate(input: {
     return [];
   }
 
-  const allSlots = buildClinicTimeSlots(input.date);
+  const allSlots = buildClinicTimeSlots(input.date, branchSchedule);
   const allSlotsSet = new Set(allSlots);
   const bookedRows = await db
     .collection("appointments")
@@ -1060,6 +1768,13 @@ export async function appointmentsForPatient(patientId: string) {
       dentist_user?: { name?: string };
       branch_doc?: { name?: string };
       service_doc?: Array<{ name?: string; price?: number }>;
+      service_doc?: Array<{
+        name?: string;
+        price?: number;
+        is_package?: boolean;
+        package_items?: Array<{ service_id?: ObjectId | string; interval_days?: number }>;
+        package_base_price?: number;
+      }>;
       payment_docs?: Array<{
         amount?: number;
         status?: string;
@@ -1118,6 +1833,20 @@ export async function appointmentsForPatient(patientId: string) {
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
       service_name: appointment.service_doc?.[0]?.name ?? null,
+      service_is_package: appointment.service_doc?.[0]?.is_package === true,
+      service_package_base_price: toNumber(appointment.service_doc?.[0]?.package_base_price ?? 0),
+      service_package_items: Array.isArray(appointment.service_doc?.[0]?.package_items)
+        ? appointment.service_doc?.[0]?.package_items
+            .map((item) => {
+              const serviceId = objectIdOrNull(item?.service_id);
+              const intervalDays = Number(item?.interval_days ?? 0);
+              if (!serviceId || !Number.isInteger(intervalDays) || intervalDays < 0) {
+                return null;
+              }
+              return { serviceId, intervalDays };
+            })
+            .filter((item): item is { serviceId: string; intervalDays: number } => Boolean(item))
+        : [],
       service_price: pricing.effectiveServicePrice,
       original_service_price: pricing.servicePrice,
       discount_type: pricing.discountType,
