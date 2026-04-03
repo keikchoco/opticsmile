@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { createServiceForBranch, servicesForBranch } from "@/lib/queries";
+import { normalizeDownpaymentConfig } from "@/lib/downpayment";
 
 export async function GET(req: Request) {
   const session = await getSession();
@@ -47,7 +48,11 @@ export async function POST(req: Request) {
   const name = String(body?.name ?? "");
   const price = Number(body?.price ?? 0);
   const durationMinutes = Number(body?.durationMinutes ?? 30);
-  const downpaymentPercentage = Number(body?.downpaymentPercentage ?? 50);
+  const downpayment = normalizeDownpaymentConfig({
+    downpaymentType: body?.downpaymentType,
+    downpaymentValue: body?.downpaymentValue,
+    downpaymentPercentage: body?.downpaymentPercentage,
+  });
   const isPackage = body?.isPackage === true;
   const packageItems = Array.isArray(body?.packageItems)
     ? body.packageItems
@@ -90,8 +95,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Procedure length must be in 30-minute intervals." }, { status: 400 });
   }
 
-  if (!Number.isFinite(downpaymentPercentage) || downpaymentPercentage < 0 || downpaymentPercentage > 100) {
-    return NextResponse.json({ error: "Downpayment percentage must be between 0 and 100." }, { status: 400 });
+  if (downpayment.type === "flat" && downpayment.value > price) {
+    return NextResponse.json({ error: "Flat downpayment cannot exceed the service price." }, { status: 400 });
   }
 
   try {
@@ -100,7 +105,8 @@ export async function POST(req: Request) {
       name,
       price,
       durationMinutes: isPackage ? 30 : durationMinutes,
-      downpaymentPercentage,
+      downpaymentType: downpayment.type,
+      downpaymentValue: downpayment.value,
       isPackage,
       packageItems,
       packagePriceOverride,

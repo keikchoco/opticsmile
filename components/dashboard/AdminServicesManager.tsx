@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
+import { formatDownpaymentSummary } from "@/lib/downpayment";
 import { toast } from "sonner";
 
 type BranchRow = {
@@ -30,7 +31,8 @@ type ServiceRow = {
   name: string;
   price: number;
   durationMinutes: number;
-  downpaymentPercentage?: number;
+  downpaymentType?: "percent" | "flat";
+  downpaymentValue?: number;
   enabled: boolean;
   isPackage?: boolean;
   packageBasePrice?: number;
@@ -129,7 +131,8 @@ export default function AdminServicesManager({ branches }: Props) {
   const [newServiceName, setNewServiceName] = useState("");
   const [newServicePrice, setNewServicePrice] = useState("");
   const [newServiceDuration, setNewServiceDuration] = useState("30");
-  const [newServiceDownpayment, setNewServiceDownpayment] = useState("50");
+  const [newServiceDownpaymentType, setNewServiceDownpaymentType] = useState<"percent" | "flat">("percent");
+  const [newServiceDownpaymentValue, setNewServiceDownpaymentValue] = useState("50");
   const [newServiceIsPackage, setNewServiceIsPackage] = useState(false);
   const [newServicePackageItems, setNewServicePackageItems] = useState<PackageItemForm[]>([]);
   const [newServicePackageOverridePrice, setNewServicePackageOverridePrice] = useState("");
@@ -137,7 +140,8 @@ export default function AdminServicesManager({ branches }: Props) {
   const [editingServiceName, setEditingServiceName] = useState("");
   const [editingServicePrice, setEditingServicePrice] = useState("");
   const [editingServiceDuration, setEditingServiceDuration] = useState("30");
-  const [editingServiceDownpayment, setEditingServiceDownpayment] = useState("50");
+  const [editingServiceDownpaymentType, setEditingServiceDownpaymentType] = useState<"percent" | "flat">("percent");
+  const [editingServiceDownpaymentValue, setEditingServiceDownpaymentValue] = useState("50");
   const [editingServiceEnabled, setEditingServiceEnabled] = useState(true);
   const [editingServiceIsPackage, setEditingServiceIsPackage] = useState(false);
   const [editingServicePackageItems, setEditingServicePackageItems] = useState<PackageItemForm[]>([]);
@@ -192,7 +196,8 @@ export default function AdminServicesManager({ branches }: Props) {
             name: String(service.name ?? ""),
             price: Number(service.price ?? 0),
             durationMinutes: Number(service.durationMinutes ?? 30),
-            downpaymentPercentage: Number(service.downpaymentPercentage ?? 50),
+            downpaymentType: service.downpaymentType === "flat" ? "flat" : "percent",
+            downpaymentValue: Number(service.downpaymentValue ?? 50),
             enabled: service.enabled !== false,
             isPackage: service.isPackage === true,
             packageBasePrice: Number(service.packageBasePrice ?? 0),
@@ -205,7 +210,7 @@ export default function AdminServicesManager({ branches }: Props) {
                   }))
                   .filter((item) => item.serviceId)
               : [],
-          }))
+          }) as ServiceRow)
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
     } catch (caughtError) {
@@ -250,7 +255,8 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceName(service.name);
     setEditingServicePrice(String(service.price));
     setEditingServiceDuration(String(service.durationMinutes || 30));
-    setEditingServiceDownpayment(String(service.downpaymentPercentage ?? 50));
+    setEditingServiceDownpaymentType(service.downpaymentType ?? "percent");
+    setEditingServiceDownpaymentValue(String(service.downpaymentValue ?? 50));
     setEditingServiceEnabled(service.enabled);
     setEditingServiceIsPackage(service.isPackage === true);
     setEditingServicePackageItems(
@@ -268,7 +274,8 @@ export default function AdminServicesManager({ branches }: Props) {
     setEditingServiceName("");
     setEditingServicePrice("");
     setEditingServiceDuration("30");
-    setEditingServiceDownpayment("50");
+    setEditingServiceDownpaymentType("percent");
+    setEditingServiceDownpaymentValue("50");
     setEditingServiceEnabled(true);
     setEditingServiceIsPackage(false);
     setEditingServicePackageItems([]);
@@ -289,7 +296,8 @@ export default function AdminServicesManager({ branches }: Props) {
     setNewServiceName("");
     setNewServicePrice("");
     setNewServiceDuration("30");
-    setNewServiceDownpayment("50");
+    setNewServiceDownpaymentType("percent");
+    setNewServiceDownpaymentValue("50");
     setNewServiceIsPackage(false);
     setNewServicePackageItems([]);
     setNewServicePackageOverridePrice("");
@@ -328,7 +336,7 @@ export default function AdminServicesManager({ branches }: Props) {
     const trimmedName = newServiceName.trim();
     const parsedPrice = Number(newServicePrice);
     const parsedDurationMinutes = Number(newServiceDuration);
-    const parsedDownpaymentPercentage = Number(newServiceDownpayment);
+    const parsedDownpaymentValue = Number(newServiceDownpaymentValue);
     const parsedPackageOverridePrice = Number(newServicePackageOverridePrice);
     let normalizedPackageItems: PackageItemPayload[] = [];
 
@@ -352,8 +360,18 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
-    if (!Number.isFinite(parsedDownpaymentPercentage) || parsedDownpaymentPercentage < 0 || parsedDownpaymentPercentage > 100) {
+    if (!Number.isFinite(parsedDownpaymentValue) || parsedDownpaymentValue < 0) {
+      toast.error("Downpayment value must be greater than or equal to 0.");
+      return;
+    }
+
+    if (newServiceDownpaymentType === "percent" && parsedDownpaymentValue > 100) {
       toast.error("Downpayment percentage must be between 0 and 100.");
+      return;
+    }
+
+    if (newServiceDownpaymentType === "flat" && parsedDownpaymentValue > (newServiceIsPackage ? newPackageBasePrice : parsedPrice)) {
+      toast.error("Flat downpayment cannot exceed the service price.");
       return;
     }
 
@@ -389,7 +407,8 @@ export default function AdminServicesManager({ branches }: Props) {
           name: trimmedName,
           price: newServiceIsPackage ? newPackageBasePrice : parsedPrice,
           durationMinutes: parsedDurationMinutes,
-          downpaymentPercentage: parsedDownpaymentPercentage,
+          downpaymentType: newServiceDownpaymentType,
+          downpaymentValue: parsedDownpaymentValue,
           isPackage: newServiceIsPackage,
           packageItems: newServiceIsPackage ? normalizedPackageItems : [],
           packagePriceOverride:
@@ -413,7 +432,8 @@ export default function AdminServicesManager({ branches }: Props) {
                 ? newPackageBasePrice
                 : parsedPrice,
           durationMinutes: parsedDurationMinutes,
-          downpaymentPercentage: parsedDownpaymentPercentage,
+          downpaymentType: newServiceDownpaymentType,
+          downpaymentValue: parsedDownpaymentValue,
           enabled: true,
           isPackage: newServiceIsPackage,
           packageBasePrice: newServiceIsPackage ? newPackageBasePrice : 0,
@@ -441,7 +461,7 @@ export default function AdminServicesManager({ branches }: Props) {
     const trimmedName = editingServiceName.trim();
     const parsedPrice = Number(editingServicePrice);
     const parsedDurationMinutes = Number(editingServiceDuration);
-    const parsedDownpaymentPercentage = Number(editingServiceDownpayment);
+    const parsedDownpaymentValue = Number(editingServiceDownpaymentValue);
     const parsedPackageOverridePrice = Number(editingServicePackageOverridePrice);
     let normalizedPackageItems: PackageItemPayload[] = [];
 
@@ -470,8 +490,18 @@ export default function AdminServicesManager({ branches }: Props) {
       return;
     }
 
-    if (!Number.isFinite(parsedDownpaymentPercentage) || parsedDownpaymentPercentage < 0 || parsedDownpaymentPercentage > 100) {
+    if (!Number.isFinite(parsedDownpaymentValue) || parsedDownpaymentValue < 0) {
+      toast.error("Downpayment value must be greater than or equal to 0.");
+      return;
+    }
+
+    if (editingServiceDownpaymentType === "percent" && parsedDownpaymentValue > 100) {
       toast.error("Downpayment percentage must be between 0 and 100.");
+      return;
+    }
+
+    if (editingServiceDownpaymentType === "flat" && parsedDownpaymentValue > (editingServiceIsPackage ? editPackageBasePrice : parsedPrice)) {
+      toast.error("Flat downpayment cannot exceed the service price.");
       return;
     }
 
@@ -507,7 +537,8 @@ export default function AdminServicesManager({ branches }: Props) {
           name: trimmedName,
           price: editingServiceIsPackage ? editPackageBasePrice : parsedPrice,
           durationMinutes: parsedDurationMinutes,
-          downpaymentPercentage: parsedDownpaymentPercentage,
+          downpaymentType: editingServiceDownpaymentType,
+          downpaymentValue: parsedDownpaymentValue,
           enabled: editingServiceEnabled,
           isPackage: editingServiceIsPackage,
           packageItems: editingServiceIsPackage ? normalizedPackageItems : [],
@@ -535,7 +566,8 @@ export default function AdminServicesManager({ branches }: Props) {
                         ? editPackageBasePrice
                         : parsedPrice,
                   durationMinutes: parsedDurationMinutes,
-                  downpaymentPercentage: parsedDownpaymentPercentage,
+                  downpaymentType: editingServiceDownpaymentType,
+                  downpaymentValue: parsedDownpaymentValue,
                   enabled: editingServiceEnabled,
                   isPackage: editingServiceIsPackage,
                   packageBasePrice: editingServiceIsPackage ? editPackageBasePrice : 0,
@@ -702,6 +734,8 @@ export default function AdminServicesManager({ branches }: Props) {
           onOpenChange={(open) => {
             setIsAddOpen(open);
             if (open) {
+              setNewServiceDownpaymentType("percent");
+              setNewServiceDownpaymentValue("50");
               setNewServiceIsPackage(false);
               setNewServicePackageItems([]);
               setNewServicePackageOverridePrice("");
@@ -756,19 +790,34 @@ export default function AdminServicesManager({ branches }: Props) {
                   ))}
                 </select>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="add-service-downpayment">Downpayment Required (%)</Label>
-                <Input
-                  id="add-service-downpayment"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={newServiceDownpayment}
-                  onChange={(event) => setNewServiceDownpayment(event.target.value)}
-                  placeholder="50"
-                  disabled={isAdding}
-                />
+              <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-end">
+                <div className="grid gap-2">
+                  <Label htmlFor="add-service-downpayment-type">Downpayment Type</Label>
+                  <select
+                    id="add-service-downpayment-type"
+                    value={newServiceDownpaymentType}
+                    onChange={(event) => setNewServiceDownpaymentType(event.target.value as "percent" | "flat")}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    disabled={isAdding}
+                  >
+                    <option value="percent">Percentage</option>
+                    <option value="flat">Flat Rate</option>
+                  </select>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="add-service-downpayment">Downpayment Value</Label>
+                  <Input
+                    id="add-service-downpayment"
+                    type="number"
+                    min="0"
+                    max={newServiceDownpaymentType === "percent" ? "100" : undefined}
+                    step="0.01"
+                    value={newServiceDownpaymentValue}
+                    onChange={(event) => setNewServiceDownpaymentValue(event.target.value)}
+                    placeholder={newServiceDownpaymentType === "percent" ? "50" : "500.00"}
+                    disabled={isAdding}
+                  />
+                </div>
               </div>
             </div>
             <DialogFooter>
@@ -794,6 +843,8 @@ export default function AdminServicesManager({ branches }: Props) {
           onOpenChange={(open) => {
             setIsAddPackageOpen(open);
             if (open) {
+              setNewServiceDownpaymentType("percent");
+              setNewServiceDownpaymentValue("50");
               setNewServiceIsPackage(true);
               setNewServiceDuration("30");
             }
@@ -818,19 +869,34 @@ export default function AdminServicesManager({ branches }: Props) {
                   disabled={isAdding}
                 />
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor="add-package-downpayment">Downpayment Required (%)</Label>
-                <Input
-                  id="add-package-downpayment"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={newServiceDownpayment}
-                  onChange={(event) => setNewServiceDownpayment(event.target.value)}
-                  placeholder="50"
-                  disabled={isAdding}
-                />
+              <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-end">
+                <div className="grid gap-2">
+                  <Label htmlFor="add-package-downpayment-type">Downpayment Type</Label>
+                  <select
+                    id="add-package-downpayment-type"
+                    value={newServiceDownpaymentType}
+                    onChange={(event) => setNewServiceDownpaymentType(event.target.value as "percent" | "flat")}
+                    className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                    disabled={isAdding}
+                  >
+                    <option value="percent">Percentage</option>
+                    <option value="flat">Flat Rate</option>
+                  </select>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="add-package-downpayment">Downpayment Value</Label>
+                  <Input
+                    id="add-package-downpayment"
+                    type="number"
+                    min="0"
+                    max={newServiceDownpaymentType === "percent" ? "100" : undefined}
+                    step="0.01"
+                    value={newServiceDownpaymentValue}
+                    onChange={(event) => setNewServiceDownpaymentValue(event.target.value)}
+                    placeholder={newServiceDownpaymentType === "percent" ? "50" : "500.00"}
+                    disabled={isAdding}
+                  />
+                </div>
               </div>
               <div className="space-y-3 rounded-lg border border-slate-200 p-3">
                 <div className="flex items-center justify-between">
@@ -944,6 +1010,7 @@ export default function AdminServicesManager({ branches }: Props) {
                   <p className="mt-1 text-xs font-medium uppercase tracking-wide text-slate-500">
                     {service.isPackage ? `Package (${service.packageItems?.length ?? 0} services)` : "Single Service"}
                   </p>
+                  <p className="mt-1 text-xs text-slate-500">Downpayment: {formatDownpaymentSummary({ type: service.downpaymentType ?? "percent", value: service.downpaymentValue ?? 50 })}</p>
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <div>
                       <p className="text-xs uppercase tracking-wide text-slate-500">Status</p>
@@ -1011,7 +1078,10 @@ export default function AdminServicesManager({ branches }: Props) {
                     <TableRow key={service.id}>
                       <TableCell className="font-medium">{service.name}</TableCell>
                       <TableCell className="text-sm text-slate-600">
-                        {service.isPackage ? `Package (${service.packageItems?.length ?? 0})` : "Service"}
+                        <div className="space-y-1">
+                          <p>{service.isPackage ? `Package (${service.packageItems?.length ?? 0})` : "Service"}</p>
+                          <p className="text-xs text-slate-500">Downpayment: {formatDownpaymentSummary({ type: service.downpaymentType ?? "percent", value: service.downpaymentValue ?? 50 })}</p>
+                        </div>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-3">
@@ -1100,18 +1170,33 @@ export default function AdminServicesManager({ branches }: Props) {
                 </select>
               </div>
             ) : null}
-            <div className="grid gap-2">
-              <Label htmlFor="edit-service-downpayment">Downpayment Required (%)</Label>
-              <Input
-                id="edit-service-downpayment"
-                type="number"
-                min="0"
-                max="100"
-                step="1"
-                value={editingServiceDownpayment}
-                onChange={(event) => setEditingServiceDownpayment(event.target.value)}
-                disabled={busyServiceId === selectedService?.id}
-              />
+            <div className="grid gap-2 sm:grid-cols-[160px_1fr] sm:items-end">
+              <div className="grid gap-2">
+                <Label htmlFor="edit-service-downpayment-type">Downpayment Type</Label>
+                <select
+                  id="edit-service-downpayment-type"
+                  value={editingServiceDownpaymentType}
+                  onChange={(event) => setEditingServiceDownpaymentType(event.target.value as "percent" | "flat")}
+                  className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+                  disabled={busyServiceId === selectedService?.id}
+                >
+                  <option value="percent">Percentage</option>
+                  <option value="flat">Flat Rate</option>
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-service-downpayment">Downpayment Value</Label>
+                <Input
+                  id="edit-service-downpayment"
+                  type="number"
+                  min="0"
+                  max={editingServiceDownpaymentType === "percent" ? "100" : undefined}
+                  step="0.01"
+                  value={editingServiceDownpaymentValue}
+                  onChange={(event) => setEditingServiceDownpaymentValue(event.target.value)}
+                  disabled={busyServiceId === selectedService?.id}
+                />
+              </div>
             </div>
             <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-3">
               <div className="space-y-1">

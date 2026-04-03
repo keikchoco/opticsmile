@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatDownpaymentSummary } from "@/lib/downpayment";
 
 type PaymentRow = {
   id: string;
@@ -28,7 +29,8 @@ type PayableAppointment = {
   discount_value?: number;
   discount_amount?: number;
   discount_reason?: string;
-  downpaymentPercentage: number;
+  downpaymentType: "percent" | "flat";
+  downpaymentValue: number;
   paid_amount: number;
   outstanding_amount: number;
   required_downpayment: number;
@@ -198,7 +200,7 @@ export function PatientBillingManager({
                         {formatCurrency(item.service_price)}
                       </TableCell>
                       <TableCell className="text-right text-slate-700">
-                        {item.downpaymentPercentage}%
+                        {formatDownpaymentSummary({ type: item.downpaymentType, value: item.downpaymentValue })}
                       </TableCell>
                       <TableCell className="text-right font-medium text-slate-900">
                         {formatCurrency(item.required_downpayment)}
@@ -243,13 +245,15 @@ export function PatientBillingManager({
                       </p>
                     </>
                   ) : null}
-                  <p>Downpayment Required: <span className="font-medium text-[#123e70]">{selectedAppointment.downpaymentPercentage}% ({formatCurrency(selectedAppointment.required_downpayment)})</span></p>
+                  <p>
+                    Downpayment Required: <span className="font-medium text-[#123e70]">{formatDownpaymentSummary({ type: selectedAppointment.downpaymentType, value: selectedAppointment.downpaymentValue })} ({formatCurrency(selectedAppointment.required_downpayment)})</span>
+                  </p>
                   <p>Paid: {formatCurrency(selectedAppointment.paid_amount)}</p>
                   <p>Still Due: <span className="font-medium text-[#123e70]">{formatCurrency(selectedAppointment.amount_still_due)}</span></p>
                 </div>
 
                 <div className="rounded-md border border-[#dbe8f8] bg-[#f4f9ff] px-3 py-2 text-sm text-[#35608f]">
-                  Payment method: Downpayment only ({selectedAppointment.downpaymentPercentage}%)
+                  Payment method: Downpayment only ({formatDownpaymentSummary({ type: selectedAppointment.downpaymentType, value: selectedAppointment.downpaymentValue })})
                 </div>
 
                 <button

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   Dialog,
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, HandCoins, CalendarPlus } from "lucide-react";
+import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal } from "lucide-react";
 
 type BranchRow = { id: string; name: string };
 type DentistRow = { id: string; name: string };
@@ -136,6 +136,7 @@ export default function AdminAppointmentsManager() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "confirmed" | "completed" | "cancelled">("all");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "unpaid" | "partial" | "paid">("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -150,6 +151,7 @@ export default function AdminAppointmentsManager() {
 
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [isDeleteConfirming, setIsDeleteConfirming] = useState(false);
+  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
   const [onsitePaymentAppointment, setOnsitePaymentAppointment] = useState<AppointmentRow | null>(null);
   const [onsitePaymentNote, setOnsitePaymentNote] = useState("");
   const [onsiteDiscountType, setOnsiteDiscountType] = useState<"none" | "percent" | "flat">("none");
@@ -181,6 +183,13 @@ export default function AdminAppointmentsManager() {
     selectedSlot: "",
     notes: "",
   });
+
+  const closeActionMenu = () => setOpenActionMenuId(null);
+  const toggleActionMenu = (appointmentId: string) => {
+    setOpenActionMenuId((current) => (current === appointmentId ? null : appointmentId));
+  };
+
+  const pageSize = 10;
 
   const fetchAppointments = async () => {
     try {
@@ -359,6 +368,7 @@ export default function AdminAppointmentsManager() {
   };
 
   const handleEditOpen = (appointment: AppointmentRow) => {
+    closeActionMenu();
     setEditingId(appointment.id);
     setEditingStatus(appointment.status);
     setEditingDateTime(toDateTimeLocalValue(appointment.appointment_date));
@@ -463,6 +473,7 @@ export default function AdminAppointmentsManager() {
 
       toast.success("Appointment cancelled successfully");
       setDeleteId(null);
+      closeActionMenu();
       await fetchAppointments();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to cancel appointment");
@@ -507,6 +518,7 @@ export default function AdminAppointmentsManager() {
         `Onsite payment recorded${typeof data.settledAmount === "number" ? `: ${formatPhpAmount(data.settledAmount)}` : ""}.`,
       );
       setOnsitePaymentAppointment(null);
+      closeActionMenu();
       setOnsitePaymentNote("");
       setOnsiteDiscountType("none");
       setOnsiteDiscountValue("");
@@ -539,6 +551,23 @@ export default function AdminAppointmentsManager() {
       appointment.payment_status ?? "",
     ].join(" ").toLowerCase().includes(normalizedQuery);
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredAppointments.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedAppointments = useMemo(
+    () => filteredAppointments.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize),
+    [filteredAppointments, pageSize, safeCurrentPage],
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [query, statusFilter, paymentStatusFilter]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
 
   if (isLoading) {
     return (
@@ -782,7 +811,8 @@ export default function AdminAppointmentsManager() {
           <p className="text-sm text-slate-500">No appointments match the selected filters.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="space-y-3">
+          <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -799,9 +829,9 @@ export default function AdminAppointmentsManager() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredAppointments.map((appointment) => (
+              {paginatedAppointments.map((appointment) => (
                 <TableRow key={appointment.id} className="hover:bg-slate-50">
-                  <TableCell className="text-sm text-slate-700">
+                  <TableCell className="text-sm text-slate-700 text-nowrap">
                     {formatDateTime(appointment.appointment_date)}
                   </TableCell>
                   <TableCell className="text-sm text-slate-700">
@@ -810,7 +840,7 @@ export default function AdminAppointmentsManager() {
                   <TableCell className="text-sm text-slate-700">
                     {appointment.dentist ?? "—"}
                   </TableCell>
-                  <TableCell className="text-sm text-slate-700">
+                  <TableCell className="text-sm text-slate-700 text-nowrap">
                     {appointment.branch ?? "—"}
                   </TableCell>
                   <TableCell>
@@ -860,76 +890,107 @@ export default function AdminAppointmentsManager() {
                     {formatPhpAmount(Number(appointment.outstanding_amount ?? 0))}
                   </TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-2">
+                    <div className="relative flex items-center justify-end">
                       <button
-                        onClick={() => setExtendAppointment(appointment)}
-                        className="rounded p-1.5 text-indigo-700 hover:bg-indigo-50"
-                        title="Extend appointment"
-                        disabled={
-                          !appointment.patient_id ||
-                          !appointment.branch_id ||
-                          !appointment.dentist_id ||
-                          appointment.status === "cancelled"
-                        }
+                        type="button"
+                        onClick={() => toggleActionMenu(appointment.id)}
+                        className="rounded p-1 border border-black/40 hover:cursor-pointer text-slate-600 hover:bg-slate-100"
+                        aria-label="Open appointment actions"
+                        aria-expanded={openActionMenuId === appointment.id}
                       >
-                        <CalendarPlus className="h-4 w-4" />
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
 
-                      {Number(appointment.outstanding_amount ?? 0) > 0 ? (
-                        <button
-                          onClick={() => {
-                            setOnsitePaymentAppointment(appointment);
-                            setOnsitePaymentNote("");
-                            const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
-                            setOnsiteDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
-                            setOnsiteDiscountValue(
-                              hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
-                            );
-
-                            <ExtendAppointmentDialog
-                              open={Boolean(extendAppointment)}
-                              onOpenChange={(open) => {
-                                if (!open) {
-                                  setExtendAppointment(null);
+                      {openActionMenuId === appointment.id ? (
+                        <>
+                          <button
+                            type="button"
+                            aria-hidden="true"
+                            tabIndex={-1}
+                            onClick={closeActionMenu}
+                            className="fixed inset-0 z-20 cursor-default bg-transparent"
+                          />
+                          <div className="absolute right-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeActionMenu();
+                                if (
+                                  appointment.patient_id &&
+                                  appointment.branch_id &&
+                                  appointment.dentist_id &&
+                                  appointment.status !== "cancelled"
+                                ) {
+                                  setExtendAppointment(appointment);
                                 }
                               }}
-                              appointment={
-                                extendAppointment &&
-                                extendAppointment.patient_id &&
-                                extendAppointment.branch_id &&
-                                extendAppointment.dentist_id
-                                  ? {
-                                      id: extendAppointment.id,
-                                      patientName: extendAppointment.patient ?? "Patient",
-                                      patientId: extendAppointment.patient_id,
-                                      branchId: extendAppointment.branch_id,
-                                      dentistId: extendAppointment.dentist_id,
-                                    }
-                                  : null
+                              disabled={
+                                !appointment.patient_id ||
+                                !appointment.branch_id ||
+                                !appointment.dentist_id ||
+                                appointment.status === "cancelled"
                               }
-                              onRequested={() => {
-                                toast.success("Follow-up booking request sent.");
-                                setExtendAppointment(null);
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                            >
+                              <CalendarPlus className="h-4 w-4" />
+                              Extend appointment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeActionMenu();
+                                if (Number(appointment.outstanding_amount ?? 0) > 0) {
+                                  setOnsitePaymentAppointment(appointment);
+                                  setOnsitePaymentNote("");
+                                  const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
+                                  setOnsiteDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
+                                  setOnsiteDiscountValue(
+                                    hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
+                                  );
+                                  setOnsiteDiscountReason(String(appointment.discount_reason ?? ""));
+                                }
                               }}
-                            />
-                            setOnsiteDiscountReason(String(appointment.discount_reason ?? ""));
-                          }}
-                          className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50"
-                          title="Settle onsite payment"
-                        >
-                          <HandCoins className="h-4 w-4" />
-                        </button>
+                              disabled={Number(appointment.outstanding_amount ?? 0) <= 0}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                            >
+                              <HandCoins className="h-4 w-4" />
+                              Settle onsite payment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeActionMenu();
+                                handleEditOpen(appointment);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-4 w-4" />
+                              Edit appointment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeActionMenu();
+                                setDeleteId(appointment.id);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              Cancel appointment
+                            </button>
+                          </div>
+                        </>
                       ) : null}
 
                       <Dialog open={editingId === appointment.id} onOpenChange={(open) => !open && setEditingId(null)}>
-                        <DialogTrigger asChild>
+                        {/* <DialogTrigger asChild>
                           <button
                             onClick={() => handleEditOpen(appointment)}
                             className="rounded p-1.5 text-slate-600 hover:bg-slate-100"
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
-                        </DialogTrigger>
+                        </DialogTrigger> */}
                         <DialogContent>
                           <DialogHeader>
                             <DialogTitle>Edit Appointment</DialogTitle>
@@ -1061,48 +1122,42 @@ export default function AdminAppointmentsManager() {
                           </DialogFooter>
                         </DialogContent>
                       </Dialog>
-
-                      <Dialog open={deleteId === appointment.id} onOpenChange={(open) => !open && setDeleteId(null)}>
-                        <DialogTrigger asChild>
-                          <button
-                            onClick={() => setDeleteId(appointment.id)}
-                            className="rounded p-1.5 text-red-600 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </DialogTrigger>
-                        <DialogContent>
-                          <DialogHeader>
-                            <DialogTitle>Cancel Appointment</DialogTitle>
-                            <DialogDescription>
-                              Are you sure you want to cancel this appointment? This action cannot be undone.
-                            </DialogDescription>
-                          </DialogHeader>
-
-                          <DialogFooter>
-                            <Button
-                              variant="outline"
-                              onClick={() => setDeleteId(null)}
-                              disabled={isDeleteConfirming}
-                            >
-                              Keep
-                            </Button>
-                            <Button
-                              onClick={handleDeleteConfirm}
-                              disabled={isDeleteConfirming}
-                              className="bg-red-600 hover:bg-red-700"
-                            >
-                              {isDeleteConfirming ? "Cancelling..." : "Cancel Appointment"}
-                            </Button>
-                          </DialogFooter>
-                        </DialogContent>
-                      </Dialog>
                     </div>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-slate-200 px-4 pb-4 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-600">
+              Page {safeCurrentPage} of {totalPages}
+              {filteredAppointments.length > 0 ? (
+                <span className="ml-2 text-slate-500">
+                  Showing {(safeCurrentPage - 1) * pageSize + 1}-{Math.min(safeCurrentPage * pageSize, filteredAppointments.length)} of {filteredAppointments.length}
+                </span>
+              ) : null}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                disabled={safeCurrentPage <= 1}
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                disabled={safeCurrentPage >= totalPages}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1259,6 +1314,61 @@ export default function AdminAppointmentsManager() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={deleteId !== null} onOpenChange={(open) => !open && setDeleteId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel Appointment</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to cancel this appointment? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDeleteId(null)}
+              disabled={isDeleteConfirming}
+            >
+              Keep
+            </Button>
+            <Button
+              onClick={handleDeleteConfirm}
+              disabled={isDeleteConfirming}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {isDeleteConfirming ? "Cancelling..." : "Cancel Appointment"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ExtendAppointmentDialog
+        open={Boolean(extendAppointment)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setExtendAppointment(null);
+          }
+        }}
+        appointment={
+          extendAppointment &&
+          extendAppointment.patient_id &&
+          extendAppointment.branch_id &&
+          extendAppointment.dentist_id
+            ? {
+                id: extendAppointment.id,
+                patientName: extendAppointment.patient ?? "Patient",
+                patientId: extendAppointment.patient_id,
+                branchId: extendAppointment.branch_id,
+                dentistId: extendAppointment.dentist_id,
+              }
+            : null
+        }
+        onRequested={() => {
+          toast.success("Follow-up booking request sent.");
+          setExtendAppointment(null);
+        }}
+      />
     </div>
   );
 }

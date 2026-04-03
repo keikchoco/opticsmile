@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { ObjectId } from "mongodb";
 import { getDb } from "./db";
+import { calculateRequiredDownpayment, formatDownpaymentSummary, normalizeDownpaymentConfig } from "./downpayment";
 import type { AppointmentStatus, Role, UserSession } from "./types";
 
 const allowedStatuses: AppointmentStatus[] = ["pending", "confirmed", "completed", "cancelled"];
@@ -40,6 +41,14 @@ function objectIdOrNull(value: unknown) {
 
 function toNumber(value: unknown) {
   return Number(value ?? 0);
+}
+
+function resolveServiceDownpayment(input: {
+  downpaymentType?: unknown;
+  downpaymentValue?: unknown;
+  downpaymentPercentage?: unknown;
+}) {
+  return normalizeDownpaymentConfig(input);
 }
 
 function resolveAppointmentPricing(input: {
@@ -884,7 +893,21 @@ export async function servicesForBranch(branchId: string, options?: { includeDis
         permanently_deleted: { $ne: true },
         ...(includeDisabled ? {} : { enabled: { $ne: false } }),
       },
-      { projection: { name: 1, price: 1, duration_minutes: 1, downpayment_percentage: 1, enabled: 1, is_package: 1, package_items: 1, package_base_price: 1, price_override: 1 } },
+      {
+        projection: {
+          name: 1,
+          price: 1,
+          duration_minutes: 1,
+          downpayment_type: 1,
+          downpayment_value: 1,
+          downpayment_percentage: 1,
+          enabled: 1,
+          is_package: 1,
+          package_items: 1,
+          package_base_price: 1,
+          price_override: 1,
+        },
+      },
     )
     .sort({ name: 1 })
     .toArray();
@@ -895,6 +918,8 @@ export async function servicesForBranch(branchId: string, options?: { includeDis
       name?: string;
       price?: number;
       duration_minutes?: number;
+      downpayment_type?: string;
+      downpayment_value?: number;
       downpayment_percentage?: number;
       enabled?: boolean;
       is_package?: boolean;
@@ -903,12 +928,19 @@ export async function servicesForBranch(branchId: string, options?: { includeDis
       price_override?: boolean;
     };
     const mapped = mapId(typedRow);
+    const downpayment = resolveServiceDownpayment({
+      downpaymentType: typedRow.downpayment_type,
+      downpaymentValue: typedRow.downpayment_value,
+      downpaymentPercentage: typedRow.downpayment_percentage,
+    });
     return {
       ...mapped,
       name: String(typedRow.name ?? ""),
       price: toNumber(typedRow.price),
       durationMinutes: toNumber(typedRow.duration_minutes ?? 30),
-      downpaymentPercentage: toNumber(typedRow.downpayment_percentage ?? 50),
+      downpaymentType: downpayment.type,
+      downpaymentValue: downpayment.value,
+      downpaymentLabel: formatDownpaymentSummary(downpayment),
       enabled: typedRow.enabled !== false,
       isPackage: typedRow.is_package === true,
       packageBasePrice: toNumber(typedRow.package_base_price),
@@ -1002,6 +1034,8 @@ export async function createServiceForBranch(input: {
   name: string;
   price: number;
   durationMinutes: number;
+  downpaymentType?: string;
+  downpaymentValue?: number;
   downpaymentPercentage?: number;
   isPackage?: boolean;
   packageItems?: Array<{ serviceId: string; intervalDays: number }>;
@@ -1012,7 +1046,7 @@ export async function createServiceForBranch(input: {
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
-  const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
+  const normalizedDownpayment = resolveServiceDownpayment(input);
   const normalizedIsPackage = input.isPackage === true;
   const normalizedPackageItems = Array.isArray(input.packageItems) ? input.packageItems : [];
   const normalizedPackagePriceOverride =
@@ -1036,8 +1070,8 @@ export async function createServiceForBranch(input: {
     throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
-  if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
-    throw new Error("Downpayment percentage must be between 0 and 100.");
+  if (normalizedDownpayment.type === "flat" && normalizedDownpayment.value > normalizedPrice) {
+    throw new Error("Flat downpayment cannot exceed the service price.");
   }
 
   if (
@@ -1079,12 +1113,18 @@ export async function createServiceForBranch(input: {
     throw new Error("Service price must be greater than 0.");
   }
 
+  if (normalizedDownpayment.type === "flat" && normalizedDownpayment.value > finalPrice) {
+    throw new Error("Flat downpayment cannot exceed the service price.");
+  }
+
   const result = await db.collection("services").insertOne({
     branch_id: branchObjectId,
     name: trimmedName,
     price: finalPrice,
     duration_minutes: normalizedIsPackage ? 30 : normalizedDurationMinutes,
-    downpayment_percentage: normalizedDownpaymentPercentage,
+    downpayment_type: normalizedDownpayment.type,
+    downpayment_value: normalizedDownpayment.value,
+    downpayment_percentage: normalizedDownpayment.type === "percent" ? normalizedDownpayment.value : null,
     enabled: true,
     is_package: normalizedIsPackage,
     package_items: packageDetails?.packageItems ?? [],
@@ -1101,6 +1141,8 @@ export async function updateServiceForBranch(
     name: string;
     price: number;
     durationMinutes: number;
+    downpaymentType?: string;
+    downpaymentValue?: number;
     downpaymentPercentage?: number;
     enabled?: boolean;
     isPackage?: boolean;
@@ -1114,7 +1156,7 @@ export async function updateServiceForBranch(
   const trimmedName = input.name.trim();
   const normalizedPrice = Number(input.price);
   const normalizedDurationMinutes = Number(input.durationMinutes);
-  const normalizedDownpaymentPercentage = Number(input.downpaymentPercentage ?? 50);
+  const normalizedDownpayment = resolveServiceDownpayment(input);
   const normalizedEnabled = input.enabled === undefined ? undefined : Boolean(input.enabled);
   const normalizedIsPackage = input.isPackage === true;
   const normalizedPackageItems = Array.isArray(input.packageItems) ? input.packageItems : [];
@@ -1143,8 +1185,8 @@ export async function updateServiceForBranch(
     throw new Error("Procedure length must be in 30-minute intervals.");
   }
 
-  if (!Number.isFinite(normalizedDownpaymentPercentage) || normalizedDownpaymentPercentage < 0 || normalizedDownpaymentPercentage > 100) {
-    throw new Error("Downpayment percentage must be between 0 and 100.");
+  if (normalizedDownpayment.type === "flat" && normalizedDownpayment.value > normalizedPrice) {
+    throw new Error("Flat downpayment cannot exceed the service price.");
   }
 
   if (
@@ -1183,6 +1225,10 @@ export async function updateServiceForBranch(
     throw new Error("Service price must be greater than 0.");
   }
 
+  if (normalizedDownpayment.type === "flat" && normalizedDownpayment.value > finalPrice) {
+    throw new Error("Flat downpayment cannot exceed the service price.");
+  }
+
   const result = await db.collection("services").updateOne(
     {
       _id: serviceObjectId,
@@ -1194,7 +1240,9 @@ export async function updateServiceForBranch(
         name: trimmedName,
         price: finalPrice,
         duration_minutes: normalizedIsPackage ? 30 : normalizedDurationMinutes,
-        downpayment_percentage: normalizedDownpaymentPercentage,
+        downpayment_type: normalizedDownpayment.type,
+        downpayment_value: normalizedDownpayment.value,
+        downpayment_percentage: normalizedDownpayment.type === "percent" ? normalizedDownpayment.value : null,
         is_package: normalizedIsPackage,
         package_items: packageDetails?.packageItems ?? [],
         package_base_price: packageDetails?.packageBasePrice ?? 0,
@@ -2559,8 +2607,12 @@ export async function payableAppointmentsForPatient(patientId: string) {
       const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
       return isPaidStatus ? sum + toNumber(row.amount) : sum;
     }, 0);
-    const downpaymentPercentage = toNumber(appointment.downpayment_percentage ?? 50);
-    const requiredDownpayment = Number((pricing.effectiveServicePrice * (downpaymentPercentage / 100)).toFixed(2));
+    const downpayment = resolveServiceDownpayment({
+      downpaymentType: appointment.downpayment_type,
+      downpaymentValue: appointment.downpayment_value,
+      downpaymentPercentage: appointment.downpayment_percentage,
+    });
+    const requiredDownpayment = calculateRequiredDownpayment(pricing.effectiveServicePrice, downpayment);
     const outstandingAmount = Number(Math.max(0, pricing.effectiveServicePrice - paidAmount).toFixed(2));
     const amountStillDue = Number(Math.max(0, requiredDownpayment - paidAmount).toFixed(2));
 
@@ -2575,7 +2627,8 @@ export async function payableAppointmentsForPatient(patientId: string) {
       discount_value: pricing.discountValue,
       discount_reason: pricing.discountReason,
       discount_amount: pricing.discountAmount,
-      downpaymentPercentage,
+      downpaymentType: downpayment.type,
+      downpaymentValue: downpayment.value,
       paid_amount: Number(paidAmount.toFixed(2)),
       outstanding_amount: outstandingAmount,
       required_downpayment: requiredDownpayment,

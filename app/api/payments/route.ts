@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { createMayaCheckout, splitFullName } from "@/lib/maya";
+import { calculateRequiredDownpayment, normalizeDownpaymentConfig } from "@/lib/downpayment";
 import { patientBalance, paymentsForPatient } from "@/lib/queries";
 
 function resolveDiscountedServicePrice(input: {
@@ -119,7 +120,7 @@ export async function POST(req: Request) {
   const [service, paidRows] = await Promise.all([
     db.collection("services").findOne(
       { _id: appointment.service_id },
-      { projection: { name: 1, price: 1, downpayment_percentage: 1 } },
+      { projection: { name: 1, price: 1, downpayment_type: 1, downpayment_value: 1, downpayment_percentage: 1 } },
     ),
     db.collection("payments").find(
       { appointment_id: appointmentId },
@@ -157,8 +158,12 @@ export async function POST(req: Request) {
     discountValue: activeDiscount?.value,
     discountAmount: activeDiscount?.amount,
   });
-  const downpaymentPercentage = Number(service?.downpayment_percentage ?? 50);
-  const requiredDownpayment = Number((servicePrice * downpaymentPercentage / 100).toFixed(2));
+  const downpayment = normalizeDownpaymentConfig({
+    downpaymentType: service?.downpayment_type,
+    downpaymentValue: service?.downpayment_value,
+    downpaymentPercentage: service?.downpayment_percentage,
+  });
+  const requiredDownpayment = calculateRequiredDownpayment(servicePrice, downpayment);
   const paidAmount = paidRows.reduce((sum, row) => {
     const status = String(row.status ?? "").toLowerCase();
     const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);

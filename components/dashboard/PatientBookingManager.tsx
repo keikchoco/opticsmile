@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatDownpaymentSummary } from "@/lib/downpayment";
 
 type Branch = {
   id: string;
@@ -27,6 +28,8 @@ type Service = {
   name: string;
   price: number;
   durationMinutes: number;
+  downpaymentType?: "percent" | "flat";
+  downpaymentValue?: number;
   isPackage?: boolean;
   packageBasePrice?: number;
   priceOverridden?: boolean;
@@ -264,6 +267,8 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
                 name: String(service.name ?? ""),
                 price: Number(service.price ?? 0),
                 durationMinutes: Number(service.durationMinutes ?? 30),
+                downpaymentType: service.downpaymentType === "flat" ? "flat" : "percent",
+                downpaymentValue: Number(service.downpaymentValue ?? 50),
                 isPackage: service.isPackage === true,
                 packageBasePrice: Number(service.packageBasePrice ?? 0),
                 priceOverridden: service.priceOverridden === true,
@@ -453,7 +458,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
           <option value="">Select Service/Treatment</option>
           {services.map((service) => (
             <option key={service.id} value={service.id}>
-              {service.name} - PHP {Number(service.price).toFixed(2)} ({service.durationMinutes} min)
+              {service.name} - PHP {Number(service.price).toFixed(2)} ({service.durationMinutes} min, downpayment {formatDownpaymentSummary({ type: service.downpaymentType ?? "percent", value: service.downpaymentValue ?? 50 })})
             </option>
           ))}
         </select>
@@ -612,7 +617,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
                     : slot.status === "booked"
                       ? "cursor-not-allowed border-red-200 bg-red-100 text-red-700"
                       : slot.status === "available"
-                        ? "border-[#cfe0f5] bg-white text-[#1f3d63] hover:-translate-y-[1px] hover:border-[#9fc0e8] hover:bg-[#f4f9ff]"
+                        ? "border-[#cfe0f5] bg-white text-[#1f3d63] hover:-translate-y-px hover:border-[#9fc0e8] hover:bg-[#f4f9ff]"
                         : "cursor-not-allowed border-slate-300 bg-slate-300/60 text-slate-600 opacity-70";
 
                 return (
