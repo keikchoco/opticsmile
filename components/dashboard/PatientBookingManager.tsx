@@ -418,6 +418,9 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
         <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#5077a1]">Patient Booking</p>
         <h1 className="mt-2 text-2xl font-semibold text-[#123e70]">Book Appointment</h1>
         <p className="mt-1 text-sm text-[#607794]">Choose branch, service, dentist, and an available timeslot.</p>
+        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Downpayment policy: complete payment within 15 minutes after booking, or the slot is automatically forfeited.
+        </p>
       </section>
 
       <form onSubmit={onSubmit} className="space-y-4 rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
@@ -738,7 +741,9 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Appointment Booked</DialogTitle>
-            <DialogDescription>Your appointment has been booked successfully.</DialogDescription>
+            <DialogDescription>
+              Your appointment has been booked successfully. Please complete downpayment within 15 minutes to keep your slot.
+            </DialogDescription>
           </DialogHeader>
 
           {lastBooking ? (

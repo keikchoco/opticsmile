@@ -18,6 +18,7 @@ async function assertStaffHasPatientHistoryInBranch(staffBranchId: ObjectId, pat
       branch_id: staffBranchId,
       patient_id: patientId,
       permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: "downpayment_timeout" },
     },
     { limit: 1 },
   );

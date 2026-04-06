@@ -89,6 +89,12 @@ export async function GET(req: Request) {
   const sourceRows = await db
     .collection("appointments")
     .aggregate([
+      {
+        $match: {
+          permanently_deleted: { $ne: true },
+          forfeited_reason: { $ne: "downpayment_timeout" },
+        },
+      },
       { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
       { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },

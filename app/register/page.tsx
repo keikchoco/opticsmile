@@ -107,12 +107,17 @@ export default function RegisterPage() {
           body: JSON.stringify(value),
         });
 
+        const data = (await response.json().catch(() => ({}))) as {
+          ok?: boolean;
+          emailSent?: boolean;
+          error?: string;
+        };
+
         if (response.ok) {
-          router.push("/login");
+          router.push("/login?registered=1");
           return;
         }
 
-        const data = await response.json();
         setError(data.error ?? "Registration failed.");
       } catch {
         setError("Something went wrong. Please try again.");

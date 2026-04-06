@@ -24,6 +24,16 @@ export async function POST(req: Request) {
       );
     }
 
+    if ("unverified" in user) {
+      return NextResponse.json(
+        {
+          error: "Please verify your email before signing in. Check your inbox for the confirmation link.",
+          code: "EMAIL_NOT_VERIFIED",
+        },
+        { status: 403 },
+      );
+    }
+
     const token = signSessionToken(user);
     const res = NextResponse.json({ ok: true, role: user.role });
     res.cookies.set(authCookieName(), token, {

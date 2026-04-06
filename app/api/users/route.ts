@@ -33,7 +33,9 @@ export async function GET() {
     return NextResponse.json([]);
   }
 
-  const filter = session.role === "admin" ? {} : { branch_id: staffBranchObjectId };
+  const filter = session.role === "admin"
+    ? { deleted_at: { $exists: false } }
+    : { branch_id: staffBranchObjectId, deleted_at: { $exists: false } };
 
   const userDocs = await db.collection("users").find(filter).sort({ name: 1 }).limit(500).toArray();
 
@@ -97,6 +99,7 @@ export async function POST(req: Request) {
 
   const db = await getDb();
   const duplicate = await db.collection("users").findOne({
+    deleted_at: { $exists: false },
     email: { $regex: `^${escapeRegExp(email)}$`, $options: "i" },
   });
   if (duplicate) {

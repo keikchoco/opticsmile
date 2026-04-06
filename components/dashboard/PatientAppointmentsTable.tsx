@@ -19,6 +19,8 @@ type AppointmentRow = {
   id: string;
   appointment_date: string;
   status: string;
+  forfeited_reason?: string;
+  booking_hold_expires_at?: string;
   payment_status: "unpaid" | "partial" | "paid";
   outstanding_amount?: number;
   paid_amount?: number;
@@ -233,6 +235,8 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
         <TableBody>
           {appointments.map((appointment) => {
             const canManage = unpaidAndOpenSet.has(appointment.id);
+            const isForfeitedByTimeout =
+              appointment.status === "cancelled" && appointment.forfeited_reason === "downpayment_timeout";
 
             return (
               <TableRow key={appointment.id}>
@@ -264,9 +268,14 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
                   </div>
                 </TableCell>
                 <TableCell>
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
-                    {appointment.status}
-                  </span>
+                  <div className="space-y-1">
+                    <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
+                      {appointment.status}
+                    </span>
+                    {isForfeitedByTimeout ? (
+                      <p className="text-xs text-rose-700">Slot forfeited: unpaid after 15 minutes.</p>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell>
                   <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${paymentStatusClass(appointment.payment_status)}`}>

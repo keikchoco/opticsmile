@@ -4,7 +4,7 @@ import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { createMayaCheckout, splitFullName } from "@/lib/maya";
 import { calculateRequiredDownpayment, normalizeDownpaymentConfig } from "@/lib/downpayment";
-import { patientBalance, paymentsForPatient } from "@/lib/queries";
+import { forfeitExpiredUnpaidAppointmentHolds, patientBalance, paymentsForPatient } from "@/lib/queries";
 
 function resolveDiscountedServicePrice(input: {
   servicePrice: number;
@@ -108,13 +108,25 @@ export async function POST(req: Request) {
   const patientId = new ObjectId(session.id);
   const db = await getDb();
 
+  await forfeitExpiredUnpaidAppointmentHolds({ patientId: session.id });
+
   const appointment = await db.collection("appointments").findOne(
     { _id: appointmentId, patient_id: patientId },
-    { projection: { _id: 1, service_id: 1 } },
+    { projection: { _id: 1, service_id: 1, status: 1, forfeited_reason: 1 } },
   );
 
   if (!appointment || !(appointment.service_id instanceof ObjectId)) {
     return NextResponse.json({ error: "Appointment not found." }, { status: 404 });
+  }
+
+  if (String(appointment.status ?? "").toLowerCase() === "cancelled") {
+    if (String(appointment.forfeited_reason ?? "") === "downpayment_timeout") {
+      return NextResponse.json(
+        { error: "This booking slot was forfeited because the 15-minute downpayment window expired." },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ error: "Cancelled appointments cannot be paid." }, { status: 409 });
   }
 
   const [service, paidRows] = await Promise.all([

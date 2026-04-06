@@ -100,8 +100,11 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   const passwordHash = await bcrypt.hash(password, 10);
 
   const userFilter = userId
-    ? { _id: userId }
-    : { email: { $regex: `^${normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } };
+    ? { _id: userId, deleted_at: { $exists: false } }
+    : {
+        deleted_at: { $exists: false },
+        email: { $regex: `^${normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" },
+      };
 
   const updateUserResult = await db.collection("users").updateOne(userFilter, {
     $set: {

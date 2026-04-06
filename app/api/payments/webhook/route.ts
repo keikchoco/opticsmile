@@ -104,6 +104,26 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Payment intent has invalid appointment reference." }, { status: 422 });
   }
 
+  const appointment = await db.collection("appointments").findOne(
+    { _id: latestIntent.appointment_id },
+    { projection: { status: 1, forfeited_reason: 1 } },
+  );
+  const appointmentStatus = String(appointment?.status ?? "").toLowerCase();
+  const forfeitedReason = String(appointment?.forfeited_reason ?? "").toLowerCase();
+  if (appointmentStatus === "cancelled" && forfeitedReason === "downpayment_timeout") {
+    await db.collection("payment_intents").updateOne(
+      { _id: latestIntent._id },
+      {
+        $set: {
+          status: "failed",
+          failed_reason: "booking_hold_timeout",
+          updated_at: now,
+        },
+      },
+    );
+    return NextResponse.json({ ok: true, ignored: true, reason: "booking_hold_timeout" });
+  }
+
   const checkoutId = details.checkoutId ?? latestIntent.checkout_id ?? "";
   const existingPayment = checkoutId
     ? await db.collection("payments").findOne({ provider: "maya", provider_reference: checkoutId }, { projection: { _id: 1 } })

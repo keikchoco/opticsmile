@@ -77,7 +77,10 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
   const existingUser = await db
     .collection("users")
-    .findOne({ _id: userObjectId }, { projection: { role: 1, branch_id: 1 } });
+    .findOne(
+      { _id: userObjectId, deleted_at: { $exists: false } },
+      { projection: { role: 1, branch_id: 1 } },
+    );
   if (!existingUser) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
@@ -100,7 +103,9 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
   }
 
   if (existingRole === "admin" && role !== "admin") {
-    const adminCount = await db.collection("users").countDocuments({ role: "admin" });
+    const adminCount = await db
+      .collection("users")
+      .countDocuments({ role: "admin", deleted_at: { $exists: false } });
     if (adminCount <= 1) {
       return NextResponse.json(
         { error: "At least one admin account must always exist." },
@@ -111,6 +116,7 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 
   const duplicate = await db.collection("users").findOne({
     _id: { $ne: userObjectId },
+    deleted_at: { $exists: false },
     email: { $regex: `^${escapeRegExp(email)}$`, $options: "i" },
   });
   if (duplicate) {
@@ -144,7 +150,10 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
     updatePayload.password = await bcrypt.hash(password, 10);
   }
 
-  const result = await db.collection("users").updateOne({ _id: userObjectId }, { $set: updatePayload });
+  const result = await db.collection("users").updateOne(
+    { _id: userObjectId, deleted_at: { $exists: false } },
+    { $set: updatePayload },
+  );
   if (result.matchedCount === 0) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
@@ -173,7 +182,10 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
 
   const existingUser = await db
     .collection("users")
-    .findOne({ _id: userObjectId }, { projection: { role: 1, branch_id: 1 } });
+    .findOne(
+      { _id: userObjectId, deleted_at: { $exists: false } },
+      { projection: { name: 1, role: 1, branch_id: 1 } },
+    );
   if (!existingUser) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
@@ -195,7 +207,9 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   }
 
   if (existingRole === "admin") {
-    const adminCount = await db.collection("users").countDocuments({ role: "admin" });
+    const adminCount = await db
+      .collection("users")
+      .countDocuments({ role: "admin", deleted_at: { $exists: false } });
     if (adminCount <= 1) {
       return NextResponse.json(
         { error: "At least one admin account must always exist." },
@@ -204,22 +218,28 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     }
   }
 
-  const linkedAppointments = await db.collection("appointments").countDocuments(
+  const deletedByValue = ObjectId.isValid(session.id) ? new ObjectId(session.id) : session.id;
+  const preservedName = String(existingUser.name ?? "").trim();
+
+  const result = await db.collection("users").updateOne(
+    { _id: userObjectId, deleted_at: { $exists: false } },
     {
-      $or: [{ patient_id: userObjectId }, { dentist_id: userObjectId }],
+      $set: {
+        name: preservedName || "Deleted User",
+        deleted_name: preservedName || "Deleted User",
+        disabled: true,
+        deleted_at: new Date(),
+        deleted_by: deletedByValue,
+      },
+      $unset: {
+        email: "",
+        password: "",
+        phone: "",
+        branch_id: "",
+      },
     },
-    { limit: 1 },
   );
-
-  if (linkedAppointments > 0) {
-    return NextResponse.json(
-      { error: "Cannot delete user while linked appointments exist." },
-      { status: 409 },
-    );
-  }
-
-  const result = await db.collection("users").deleteOne({ _id: userObjectId });
-  if (result.deletedCount === 0) {
+  if (result.matchedCount === 0) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 

@@ -5,6 +5,9 @@ import { calculateRequiredDownpayment, formatDownpaymentSummary, normalizeDownpa
 import type { AppointmentStatus, Role, UserSession } from "./types";
 
 const allowedStatuses: AppointmentStatus[] = ["pending", "confirmed", "completed", "cancelled"];
+const BOOKING_HOLD_MINUTES = 15;
+const BOOKING_HOLD_MS = BOOKING_HOLD_MINUTES * 60 * 1000;
+const FORFEITED_TIMEOUT_REASON = "downpayment_timeout";
 
 export function isValidStatus(status: string): status is AppointmentStatus {
   return allowedStatuses.includes(status as AppointmentStatus);
@@ -41,6 +44,156 @@ function objectIdOrNull(value: unknown) {
 
 function toNumber(value: unknown) {
   return Number(value ?? 0);
+}
+
+function toDateOrNull(value: unknown) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+
+  const asString = String(value ?? "").trim();
+  if (!asString) {
+    return null;
+  }
+
+  const parsed = new Date(asString);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function resolveAppointmentCreatedAt(input: { created_at?: unknown; _id: ObjectId }) {
+  return toDateOrNull(input.created_at) ?? input._id.getTimestamp();
+}
+
+function resolveBookingHoldDeadline(input: { created_at?: unknown; booking_hold_expires_at?: unknown; _id: ObjectId }) {
+  const explicit = toDateOrNull(input.booking_hold_expires_at);
+  if (explicit) {
+    return explicit;
+  }
+
+  const createdAt = resolveAppointmentCreatedAt({ created_at: input.created_at, _id: input._id });
+  return new Date(createdAt.getTime() + BOOKING_HOLD_MS);
+}
+
+export async function forfeitExpiredUnpaidAppointmentHolds(options?: { patientId?: string }) {
+  const db = await getDb();
+  const now = new Date();
+  const patientObjectId = options?.patientId ? asObjectId(options.patientId) : null;
+
+  if (options?.patientId && !patientObjectId) {
+    return 0;
+  }
+
+  const baseMatch: {
+    status: AppointmentStatus;
+    permanently_deleted: { $ne: boolean };
+    patient_id?: ObjectId;
+  } = {
+    status: "pending",
+    permanently_deleted: { $ne: true },
+    ...(patientObjectId ? { patient_id: patientObjectId } : {}),
+  };
+
+  const candidates = await db
+    .collection("appointments")
+    .find(
+      baseMatch,
+      {
+        projection: {
+          _id: 1,
+          created_at: 1,
+          booking_hold_expires_at: 1,
+          payment_status_override: 1,
+        },
+      },
+    )
+    .toArray();
+
+  const overdueIds = candidates
+    .filter((row) => {
+      const paymentStatusOverride = String((row as { payment_status_override?: string }).payment_status_override ?? "").toLowerCase();
+      if (paymentStatusOverride === "paid") {
+        return false;
+      }
+
+      const typed = row as {
+        _id: ObjectId;
+        created_at?: unknown;
+        booking_hold_expires_at?: unknown;
+      };
+
+      const deadline = resolveBookingHoldDeadline(typed);
+      return now.getTime() > deadline.getTime();
+    })
+    .map((row) => (row as { _id: ObjectId })._id);
+
+  if (overdueIds.length === 0) {
+    return 0;
+  }
+
+  const paymentRows = await db.collection("payments").find(
+    { appointment_id: { $in: overdueIds } },
+    { projection: { appointment_id: 1, amount: 1, status: 1 } },
+  ).toArray();
+
+  const paidByAppointment = new Map<string, number>();
+  for (const row of paymentRows) {
+    const appointmentId = (row as { appointment_id?: ObjectId }).appointment_id;
+    if (!(appointmentId instanceof ObjectId)) {
+      continue;
+    }
+
+    const status = String((row as { status?: string }).status ?? "").toLowerCase();
+    const isPaidStatus = !status || ["paid", "completed", "success", "succeeded"].includes(status);
+    if (!isPaidStatus) {
+      continue;
+    }
+
+    const key = appointmentId.toHexString();
+    const amount = Number((row as { amount?: number }).amount ?? 0);
+    paidByAppointment.set(key, Number(((paidByAppointment.get(key) ?? 0) + amount).toFixed(2)));
+  }
+
+  const forfeitIds = overdueIds.filter((id) => (paidByAppointment.get(id.toHexString()) ?? 0) <= 0);
+  if (forfeitIds.length === 0) {
+    return 0;
+  }
+
+  const nowIso = now.toISOString();
+  const result = await db.collection("appointments").updateMany(
+    {
+      _id: { $in: forfeitIds },
+      status: "pending",
+      permanently_deleted: { $ne: true },
+    },
+    {
+      $set: {
+        status: "cancelled",
+        forfeited_reason: "downpayment_timeout",
+        forfeited_at: nowIso,
+        forfeited_policy_minutes: BOOKING_HOLD_MINUTES,
+        updated_at: nowIso,
+      },
+    },
+  );
+
+  if (result.modifiedCount > 0) {
+    await db.collection("payment_intents").updateMany(
+      {
+        appointment_id: { $in: forfeitIds },
+        provider: "maya",
+        status: "pending",
+      },
+      {
+        $set: {
+          status: "failed",
+          failed_reason: "booking_hold_timeout",
+          updated_at: nowIso,
+        },
+      },
+    );
+  }
+
+  return result.modifiedCount;
 }
 
 function resolveServiceDownpayment(input: {
@@ -603,13 +756,13 @@ function hasContiguousSlots(startSlot: string, requiredMinutes: number, allowedS
 
 export async function findUserByEmail(email: string) {
   const db = await getDb();
-  return db.collection("users").findOne({ email });
+  return db.collection("users").findOne({ email, deleted_at: { $exists: false } });
 }
 
 export async function loginUser(
   email: string,
   password: string,
-): Promise<UserSession | { disabled: true } | null> {
+): Promise<UserSession | { disabled: true } | { unverified: true } | null> {
   const user = await findUserByEmail(email);
   if (!user) {
     return null;
@@ -617,6 +770,10 @@ export async function loginUser(
 
   if (user.disabled === true) {
     return { disabled: true };
+  }
+
+  if (user.email_verified === false) {
+    return { unverified: true };
   }
 
   const ok = await bcrypt.compare(password, user.password);
@@ -645,6 +802,7 @@ export async function registerUser(input: {
   const trimmedEmail = input.email.trim();
 
   const duplicate = await db.collection("users").findOne({
+    deleted_at: { $exists: false },
     email: { $regex: `^${escapeRegExp(trimmedEmail)}$`, $options: "i" },
   });
 
@@ -661,6 +819,7 @@ export async function registerUser(input: {
     role: input.role,
     branch_id: branchObjectId,
     phone: input.phone,
+    email_verified: false,
   });
   return result.insertedId.toHexString();
 }
@@ -851,7 +1010,7 @@ export async function deleteBranch(branchId: string, deletedBy?: string) {
   }
 
   const [usersUsingBranch, appointmentsUsingBranch] = await Promise.all([
-    db.collection("users").countDocuments({ branch_id: branchObjectId }),
+    db.collection("users").countDocuments({ branch_id: branchObjectId, deleted_at: { $exists: false } }),
     db.collection("appointments").countDocuments({ branch_id: branchObjectId }),
   ]);
 
@@ -1324,7 +1483,10 @@ export async function dentistsByBranch(branchId: string) {
   }
   const rows = await db
     .collection("users")
-    .find({ role: "dentist", branch_id: branchObjectId }, { projection: { name: 1 } })
+    .find(
+      { role: "dentist", branch_id: branchObjectId, deleted_at: { $exists: false } },
+      { projection: { name: 1 } },
+    )
     .sort({ name: 1 })
     .toArray();
   return rows.map((row) => mapId(row as { _id: ObjectId; name: string }));
@@ -1334,7 +1496,10 @@ export async function allPatients() {
   const db = await getDb();
   const rows = await db
     .collection("users")
-    .find({ role: "patient" }, { projection: { name: 1, email: 1, phone: 1 } })
+    .find(
+      { role: "patient", deleted_at: { $exists: false } },
+      { projection: { name: 1, email: 1, phone: 1 } },
+    )
     .sort({ name: 1 })
     .toArray();
   return rows.map((row) => mapId(row as { _id: ObjectId; name: string; email: string; phone: string }));
@@ -1344,7 +1509,10 @@ export async function allDentists() {
   const db = await getDb();
   const rows = await db
     .collection("users")
-    .find({ role: "dentist" }, { projection: { name: 1, branch_id: 1 } })
+    .find(
+      { role: "dentist", deleted_at: { $exists: false } },
+      { projection: { name: 1, branch_id: 1 } },
+    )
     .sort({ name: 1 })
     .toArray();
   return rows.map((row) => {
@@ -1367,7 +1535,7 @@ export async function usersForBranch(branchId: string) {
   const rows = await db
     .collection("users")
     .find(
-      { branch_id: { $in: [branchObjectId, branchId] } },
+      { branch_id: { $in: [branchObjectId, branchId] }, deleted_at: { $exists: false } },
       { projection: { name: 1, email: 1, role: 1, phone: 1, branch_id: 1, disabled: 1 } },
     )
     .sort({ name: 1 })
@@ -1410,6 +1578,7 @@ export async function patientsForBranch(branchId: string) {
       {
         role: "patient",
         branch_id: { $in: [branchObjectId, branchId] },
+        deleted_at: { $exists: false },
       },
       { projection: { name: 1, email: 1, phone: 1 } },
     )
@@ -1446,6 +1615,8 @@ export async function createAppointment(input: {
     throw new Error("Invalid identifiers supplied.");
   }
 
+  await forfeitExpiredUnpaidAppointmentHolds();
+
   const branchSchedule = await getBranchScheduleByObjectId(db, branchId);
 
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.date)) {
@@ -1457,6 +1628,7 @@ export async function createAppointment(input: {
       _id: dentistId,
       role: "dentist",
       branch_id: branchId,
+      deleted_at: { $exists: false },
     },
     { limit: 1 },
   );
@@ -1557,6 +1729,9 @@ export async function createAppointment(input: {
       throw new Error("This slot is already taken.");
     }
 
+    const createdAt = new Date();
+    const holdExpiresAt = new Date(createdAt.getTime() + BOOKING_HOLD_MS);
+
     const result = await db.collection("appointments").insertOne({
       patient_id: patientId,
       dentist_id: dentistId,
@@ -1564,6 +1739,9 @@ export async function createAppointment(input: {
       service_id: serviceId,
       appointment_date: date,
       status: "pending",
+      created_at: createdAt.toISOString(),
+      booking_hold_expires_at: holdExpiresAt.toISOString(),
+      booking_hold_minutes: BOOKING_HOLD_MINUTES,
       booking_for_name: input.patientDetails.name,
       booking_for_relationship: input.patientDetails.relationship,
       booking_for_notes: input.patientDetails.notes,
@@ -1691,6 +1869,8 @@ export async function availableSlotsForDentistByDate(input: {
     return [];
   }
 
+  await forfeitExpiredUnpaidAppointmentHolds();
+
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) {
     return [];
   }
@@ -1700,6 +1880,7 @@ export async function availableSlotsForDentistByDate(input: {
       _id: dentistId,
       role: "dentist",
       branch_id: branchId,
+      deleted_at: { $exists: false },
     },
     { limit: 1 },
   );
@@ -1798,10 +1979,13 @@ export async function appointmentsForPatient(patientId: string) {
     return [];
   }
 
+  await forfeitExpiredUnpaidAppointmentHolds({ patientId });
+
   const rows = await db
     .collection("appointments")
     .aggregate([
       { $match: { patient_id: patientObjectId, permanently_deleted: { $ne: true } } },
+      { $match: { forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON } } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
       { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
@@ -1842,6 +2026,8 @@ export async function appointmentsForPatient(patientId: string) {
         updated_at?: string;
       }>;
       payment_status_override?: string;
+      booking_hold_expires_at?: string;
+      forfeited_reason?: string;
     };
 
     const activeDiscount = resolveActiveDiscountFromPayments(appointment.payment_docs);
@@ -1912,6 +2098,8 @@ export async function appointmentsForPatient(patientId: string) {
       outstanding_amount: outstandingAmount,
       payment_status: (paymentStatusOverride ?? derivedPaymentStatus) as "unpaid" | "partial" | "paid",
       payment_status_overridden: Boolean(paymentStatusOverride),
+      booking_hold_expires_at: String(appointment.booking_hold_expires_at ?? ""),
+      forfeited_reason: String(appointment.forfeited_reason ?? ""),
     };
   });
 }
@@ -1927,6 +2115,7 @@ export async function appointmentsForDentist(dentistId: string) {
     .collection("appointments")
     .aggregate([
       { $match: { dentist_id: dentistObjectId, permanently_deleted: { $ne: true } } },
+      { $match: { forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON } } },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
       { $unwind: { path: "$patient_user", preserveNullAndEmptyArrays: true } },
@@ -1986,7 +2175,13 @@ export async function appointmentsForBranch(branchId: string) {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { branch_id: branchObjectId, permanently_deleted: { $ne: true } } },
+      {
+        $match: {
+          branch_id: branchObjectId,
+          permanently_deleted: { $ne: true },
+          forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
+        },
+      },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
@@ -2102,6 +2297,7 @@ export async function appointmentBelongsToDentist(appointmentId: string, dentist
       _id: appointmentObjectId,
       dentist_id: dentistObjectId,
       permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
     },
     { limit: 1 },
   );
@@ -2122,6 +2318,7 @@ export async function appointmentBelongsToBranch(appointmentId: string, branchId
       _id: appointmentObjectId,
       branch_id: branchObjectId,
       permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
     },
     { limit: 1 },
   );
@@ -2134,7 +2331,12 @@ export async function appointmentsAll() {
   const rows = await db
     .collection("appointments")
     .aggregate([
-      { $match: { permanently_deleted: { $ne: true } } },
+      {
+        $match: {
+          permanently_deleted: { $ne: true },
+          forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
+        },
+      },
       { $lookup: { from: "users", localField: "patient_id", foreignField: "_id", as: "patient_user" } },
       { $lookup: { from: "users", localField: "dentist_id", foreignField: "_id", as: "dentist_user" } },
       { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
@@ -2513,6 +2715,7 @@ export async function countUpcoming(patientId: string) {
       patient_id: patientObjectId,
       status: { $in: ["pending", "confirmed"] },
       permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
     });
 }
 
@@ -2526,6 +2729,7 @@ export async function countCompleted(patientId: string) {
     patient_id: patientObjectId,
     status: "completed",
     permanently_deleted: { $ne: true },
+    forfeited_reason: { $ne: FORFEITED_TIMEOUT_REASON },
   });
 }
 
@@ -2545,6 +2749,8 @@ export async function payableAppointmentsForPatient(patientId: string) {
     return [];
   }
 
+  await forfeitExpiredUnpaidAppointmentHolds({ patientId });
+
   const rows = await db
     .collection("appointments")
     .aggregate([
@@ -2560,6 +2766,7 @@ export async function payableAppointmentsForPatient(patientId: string) {
       {
         $project: {
           appointment_date: 1,
+          booking_hold_expires_at: 1,
           status: 1,
           service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Dental Service"] },
           service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
@@ -2575,6 +2782,7 @@ export async function payableAppointmentsForPatient(patientId: string) {
     const appointment = row as {
       _id: ObjectId;
       appointment_date?: string;
+      booking_hold_expires_at?: string;
       status?: AppointmentStatus;
       service_name?: string;
       service_price?: number;
@@ -2619,6 +2827,7 @@ export async function payableAppointmentsForPatient(patientId: string) {
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
+      booking_hold_expires_at: String(appointment.booking_hold_expires_at ?? ""),
       status: String(appointment.status ?? "pending"),
       service_name: String(appointment.service_name ?? "Dental Service"),
       service_price: pricing.effectiveServicePrice,

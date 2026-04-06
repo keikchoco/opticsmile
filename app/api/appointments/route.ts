@@ -50,7 +50,8 @@ async function sendBookingDownpaymentEmail(input: {
         `Your appointment slot has been reserved for ${whenLabel}. ` +
         `Booked for: ${input.bookedForName}. ` +
         `Service: ${input.serviceName}. Dentist: ${input.dentistName}. Branch: ${input.branchName}. ` +
-        "Please pay your required downpayment in Billing to confirm your booking slot.",
+        "Please pay your required downpayment in Billing within 15 minutes to confirm your booking slot. " +
+        "Unpaid bookings are automatically forfeited after 15 minutes.",
     },
   };
 

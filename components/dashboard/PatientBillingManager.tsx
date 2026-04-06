@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDownpaymentSummary } from "@/lib/downpayment";
 
@@ -21,6 +21,7 @@ type PaymentRow = {
 type PayableAppointment = {
   id: string;
   appointment_date: string;
+  booking_hold_expires_at?: string;
   status: string;
   service_name: string;
   service_price: number;
@@ -68,6 +69,34 @@ function formatAppointmentDate(value: string) {
   });
 }
 
+function getRemainingMs(expiresAtRaw: string | undefined, nowMs: number) {
+  if (!expiresAtRaw) {
+    return null;
+  }
+
+  const parsed = new Date(expiresAtRaw);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  return Math.max(0, parsed.getTime() - nowMs);
+}
+
+function formatRemaining(ms: number | null) {
+  if (ms === null) {
+    return "--";
+  }
+
+  if (ms <= 0) {
+    return "Expired";
+  }
+
+  const totalSeconds = Math.ceil(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
 export function PatientBillingManager({
   balance,
   payments,
@@ -83,10 +112,24 @@ export function PatientBillingManager({
   });
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, []);
 
   const selectedAppointment = useMemo(
     () => payableAppointments.find((entry) => entry.id === selectedAppointmentId) ?? null,
     [payableAppointments, selectedAppointmentId],
+  );
+
+  const selectedRemainingMs = useMemo(
+    () => getRemainingMs(selectedAppointment?.booking_hold_expires_at, nowMs),
+    [selectedAppointment?.booking_hold_expires_at, nowMs],
   );
 
   async function onPayNow() {
@@ -135,6 +178,9 @@ export function PatientBillingManager({
         <p className="text-xs font-semibold uppercase tracking-[0.15em] text-[#5077a1]">Billing</p>
         <h1 className="mt-2 text-2xl font-semibold text-[#123e70]">My Billing</h1>
         <p className="mt-1 text-sm text-[#607794]">Current balance: {formatCurrency(balance)}</p>
+        <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Booking policy: unpaid appointment downpayments are forfeited after 15 minutes from booking.
+        </p>
       </section>
 
       {paymentResult ? (
@@ -162,6 +208,7 @@ export function PatientBillingManager({
                 <TableRow className="bg-slate-50">
                   <TableHead>Date</TableHead>
                   <TableHead>Service</TableHead>
+                  <TableHead className="text-center">Time Left</TableHead>
                   <TableHead className="text-right">Service Price</TableHead>
                   <TableHead className="text-right">Downpayment %</TableHead>
                   <TableHead className="text-right">Required</TableHead>
@@ -173,6 +220,8 @@ export function PatientBillingManager({
               <TableBody>
                 {payableAppointments.map((item) => {
                   const isSelected = selectedAppointmentId === item.id;
+                  const remainingMs = getRemainingMs(item.booking_hold_expires_at, nowMs);
+                  const expired = remainingMs !== null && remainingMs <= 0;
                   return (
                     <TableRow
                       key={item.id}
@@ -195,6 +244,15 @@ export function PatientBillingManager({
                             </div>
                           ) : null}
                         </div>
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          expired
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-amber-100 text-amber-700"
+                        }`}>
+                          {formatRemaining(remainingMs)}
+                        </span>
                       </TableCell>
                       <TableCell className="text-right text-slate-700">
                         {formatCurrency(item.service_price)}
@@ -250,6 +308,9 @@ export function PatientBillingManager({
                   </p>
                   <p>Paid: {formatCurrency(selectedAppointment.paid_amount)}</p>
                   <p>Still Due: <span className="font-medium text-[#123e70]">{formatCurrency(selectedAppointment.amount_still_due)}</span></p>
+                  <p>
+                    Time Remaining: <span className="font-medium text-[#123e70]">{formatRemaining(selectedRemainingMs)}</span>
+                  </p>
                 </div>
 
                 <div className="rounded-md border border-[#dbe8f8] bg-[#f4f9ff] px-3 py-2 text-sm text-[#35608f]">
@@ -259,10 +320,14 @@ export function PatientBillingManager({
                 <button
                   type="button"
                   onClick={onPayNow}
-                  disabled={submitting || !selectedAppointmentId}
+                  disabled={submitting || !selectedAppointmentId || (selectedRemainingMs !== null && selectedRemainingMs <= 0)}
                   className="rounded-lg bg-[#1a73e8] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#1666cd] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {submitting ? "Processing..." : "Pay with Maya"}
+                  {selectedRemainingMs !== null && selectedRemainingMs <= 0
+                    ? "Payment Window Expired"
+                    : submitting
+                      ? "Processing..."
+                      : "Pay with Maya"}
                 </button>
 
                 {message ? <p className="text-sm text-rose-600">{message}</p> : null}

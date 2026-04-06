@@ -67,6 +67,7 @@ export async function POST(req: Request) {
   const db = await getDb();
   const user = await db.collection("users").findOne(
     {
+      deleted_at: { $exists: false },
       email: { $regex: `^${escapeRegExp(email)}$`, $options: "i" },
     },
     {

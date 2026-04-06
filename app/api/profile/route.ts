@@ -25,7 +25,7 @@ export async function GET() {
   }
 
   const user = await db.collection("users").findOne(
-    { _id: userObjectId },
+    { _id: userObjectId, deleted_at: { $exists: false } },
     { projection: { name: 1, email: 1, phone: 1, role: 1, branch_id: 1 } },
   );
 
@@ -81,7 +81,7 @@ export async function PUT(req: Request) {
   }
 
   const existingUser = await db.collection("users").findOne(
-    { _id: userObjectId },
+    { _id: userObjectId, deleted_at: { $exists: false } },
     { projection: { email: 1 } },
   );
   if (!existingUser) {
@@ -98,7 +98,10 @@ export async function PUT(req: Request) {
     updatePayload.password = await bcrypt.hash(password, 10);
   }
 
-  const result = await db.collection("users").updateOne({ _id: userObjectId }, { $set: updatePayload });
+  const result = await db.collection("users").updateOne(
+    { _id: userObjectId, deleted_at: { $exists: false } },
+    { $set: updatePayload },
+  );
   if (result.matchedCount === 0) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }

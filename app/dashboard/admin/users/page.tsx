@@ -23,7 +23,12 @@ export default async function AdminUsersPage() {
 
   const db = await getDb();
   const [userDocs, branches] = await Promise.all([
-    db.collection("users").find().sort({ _id: -1 }).limit(200).toArray(),
+    db
+      .collection("users")
+      .find({ deleted_at: { $exists: false } })
+      .sort({ _id: -1 })
+      .limit(200)
+      .toArray(),
     branchesAll(),
   ]);
 

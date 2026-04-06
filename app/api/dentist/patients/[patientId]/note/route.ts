@@ -17,6 +17,7 @@ async function assertDentistHasPatientHistory(dentistId: ObjectId, patientId: Ob
       dentist_id: dentistId,
       patient_id: patientId,
       permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: "downpayment_timeout" },
     },
     { limit: 1 },
   );

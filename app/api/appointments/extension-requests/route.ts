@@ -191,7 +191,11 @@ export async function POST(req: Request) {
 
   const db = await getDb();
   const appointment = await db.collection("appointments").findOne(
-    { _id: appointmentObjectId, permanently_deleted: { $ne: true } },
+    {
+      _id: appointmentObjectId,
+      permanently_deleted: { $ne: true },
+      forfeited_reason: { $ne: "downpayment_timeout" },
+    },
     {
       projection: {
         patient_id: 1,

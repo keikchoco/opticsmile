@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   try {
     const db = await getDb();
     const patient = await db.collection("users").findOne(
-      { _id: new ObjectId(patientId) },
+      { _id: new ObjectId(patientId), deleted_at: { $exists: false } },
       { projection: { name: 1, email: 1, role: 1 } },
     );
 

@@ -54,6 +54,26 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
     return { ok: false, reason: "invalid_appointment_reference" };
   }
 
+  const appointment = await db.collection("appointments").findOne(
+    { _id: intent.appointment_id },
+    { projection: { status: 1, forfeited_reason: 1 } },
+  );
+  const appointmentStatus = String(appointment?.status ?? "").toLowerCase();
+  const forfeitedReason = String(appointment?.forfeited_reason ?? "").toLowerCase();
+  if (appointmentStatus === "cancelled" && forfeitedReason === "downpayment_timeout") {
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          status: "failed",
+          failed_reason: "booking_hold_timeout",
+          updated_at: now,
+        },
+      },
+    );
+    return { ok: true, finalized: false, status: "failed" };
+  }
+
   const existingPayment = await db.collection("payments").findOne(
     { provider: "maya", provider_reference: intent.checkout_id },
     { projection: { _id: 1 } },
@@ -216,6 +236,26 @@ export async function finalizeMayaIntentByReference(
 
   if (!(intent.appointment_id instanceof ObjectId) || !intent.checkout_id) {
     return { ok: false, reason: "invalid_appointment_reference" as const };
+  }
+
+  const appointment = await db.collection("appointments").findOne(
+    { _id: intent.appointment_id },
+    { projection: { status: 1, forfeited_reason: 1 } },
+  );
+  const appointmentStatus = String(appointment?.status ?? "").toLowerCase();
+  const forfeitedReason = String(appointment?.forfeited_reason ?? "").toLowerCase();
+  if (appointmentStatus === "cancelled" && forfeitedReason === "downpayment_timeout") {
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          status: "failed",
+          failed_reason: "booking_hold_timeout",
+          updated_at: now,
+        },
+      },
+    );
+    return { ok: true, finalized: false, status: "failed" as const };
   }
 
   const now = new Date().toISOString();

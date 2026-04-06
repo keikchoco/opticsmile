@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { Eye, EyeOff } from "lucide-react";
@@ -26,7 +26,54 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState("");
+  const [resendError, setResendError] = useState("");
+  const [emailDraft, setEmailDraft] = useState("");
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const registered = searchParams.get("registered") === "1";
+
+  async function resendConfirmationEmail() {
+    const email = emailDraft.trim();
+    if (!email) {
+      setResendError("Enter your email first to resend a confirmation link.");
+      setResendMessage("");
+      return;
+    }
+
+    setResending(true);
+    setResendError("");
+    setResendMessage("");
+    try {
+      const response = await fetch("/api/auth/confirm/resend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; alreadyVerified?: boolean; error?: string }
+        | null;
+
+      if (!response.ok) {
+        throw new Error(data?.error ?? "Unable to resend confirmation email.");
+      }
+
+      if (data?.alreadyVerified) {
+        setResendMessage("This account is already verified. You can sign in now.");
+        return;
+      }
+
+      setResendMessage("Confirmation email sent. Please check your inbox.");
+    } catch (caughtError) {
+      const message = caughtError instanceof Error
+        ? caughtError.message
+        : "Unable to resend confirmation email.";
+      setResendError(message);
+    } finally {
+      setResending(false);
+    }
+  }
 
   async function readResponseData(
     res: Response,
@@ -51,6 +98,9 @@ export default function LoginPage() {
     onSubmit: async (values) => {
       console.log("Submitting form with values:", values);
       setError("");
+      setResendMessage("");
+      setResendError("");
+      setEmailDraft(values.value.email);
       setLoading(true);
       try {
         const res = await fetch("/api/auth/login", {
@@ -63,6 +113,12 @@ export default function LoginPage() {
         if (!res.ok) {
           if (res.status === 403 && data.code === "ACCOUNT_DISABLED") {
             router.replace("/account-disabled?source=login");
+            return;
+          }
+          if (res.status === 403 && data.code === "EMAIL_NOT_VERIFIED") {
+            setError(
+              "Please verify your email first. We sent a confirmation link during registration.",
+            );
             return;
           }
           setError(data.error ?? "Login failed.");
@@ -151,6 +207,30 @@ export default function LoginPage() {
               </div>
             )}
 
+            {!error && registered && (
+              <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-700">
+                Registration complete. Please check your email and click the confirmation link before signing in.
+              </div>
+            )}
+
+            {(registered || error.includes("verify your email")) && (
+              <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                <p>If you did not receive the confirmation email, resend it here.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void resendConfirmationEmail();
+                  }}
+                  disabled={resending}
+                  className="mt-2 inline-flex h-9 items-center rounded-md border border-[#1976D2] px-3 text-sm font-medium text-[#1976D2] transition hover:bg-[#1976D2] hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {resending ? "Sending..." : "Resend confirmation email"}
+                </button>
+                {resendMessage && <p className="mt-2 text-emerald-700">{resendMessage}</p>}
+                {resendError && <p className="mt-2 text-red-700">{resendError}</p>}
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -186,7 +266,10 @@ export default function LoginPage() {
                             "border-red-500 focus:ring-red-500",
                         )}
                         value={field.state.value}
-                        onChange={(e) => field.handleChange(e.target.value)}
+                        onChange={(e) => {
+                          field.handleChange(e.target.value);
+                          setEmailDraft(e.target.value);
+                        }}
                         onBlur={field.handleBlur}
                       />
                       {isTouched &&
