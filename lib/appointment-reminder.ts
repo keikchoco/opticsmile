@@ -1,5 +1,9 @@
 import { ObjectId } from "mongodb";
 import { getDb } from "@/lib/db";
+import { Resend } from "resend";
+import { EmailTemplate } from "@/components/email-template";
+
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 function toObjectId(value: string | ObjectId | null | undefined) {
   if (value instanceof ObjectId) {
@@ -88,17 +92,19 @@ export async function sendAppointmentReminderEmail(appointmentIdInput: string | 
   const appointmentDate = String(appointment.appointment_date ?? "").trim();
   const appointmentLabel = formatAppointmentDateLabel(appointmentDate);
 
-  const configuredBaseUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim();
-  const vercelBaseUrl = process.env.VERCEL_URL?.trim()
-    ? `https://${process.env.VERCEL_URL.trim().replace(/^https?:\/\//, "")}`
-    : "";
-  const baseUrl = configuredBaseUrl || vercelBaseUrl || "http://localhost:3000";
-  const sendUrl = `${baseUrl.replace(/\/$/, "")}/api/send`;
   const from = process.env.RESEND_FROM?.trim() || `no-reply@${process.env.EMAIL_DOMAIN}`;
+
+  if (!process.env.RESEND_API_KEY?.trim()) {
+    return {
+      ok: false as const,
+      reason: "send_failed" as const,
+      message: "RESEND_API_KEY is not configured.",
+    };
+  }
 
   const payload = {
     from,
-    to: [patientEmail],
+    to: [patientEmail] as string[],
     subject: "Reminder: Your Appointment Tomorrow - OpticSmile",
     content: {
       title: "Appointment Reminder",
@@ -113,17 +119,18 @@ export async function sendAppointmentReminderEmail(appointmentIdInput: string | 
     },
   };
 
-  const response = await fetch(sendUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+  const { error } = await resend.emails.send({
+    from: payload.from,
+    to: payload.to,
+    subject: payload.subject,
+    react: EmailTemplate(payload.content),
   });
 
-  if (!response.ok) {
-    const errorBody = (await response.json().catch(() => null)) as
-      | { error?: { message?: string } }
-      | null;
-    const message = errorBody?.error?.message || `Email request failed with status ${response.status}`;
+  if (error) {
+    const message =
+      typeof error === "object" && error !== null && "message" in error
+        ? String((error as { message?: unknown }).message ?? "Failed to send email")
+        : "Failed to send email";
     return { ok: false as const, reason: "send_failed" as const, message };
   }
 
