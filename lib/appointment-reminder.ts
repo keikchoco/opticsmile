@@ -88,7 +88,11 @@ export async function sendAppointmentReminderEmail(appointmentIdInput: string | 
   const appointmentDate = String(appointment.appointment_date ?? "").trim();
   const appointmentLabel = formatAppointmentDateLabel(appointmentDate);
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim() || "http://localhost:3000";
+  const configuredBaseUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.APP_URL?.trim();
+  const vercelBaseUrl = process.env.VERCEL_URL?.trim()
+    ? `https://${process.env.VERCEL_URL.trim().replace(/^https?:\/\//, "")}`
+    : "";
+  const baseUrl = configuredBaseUrl || vercelBaseUrl || "http://localhost:3000";
   const sendUrl = `${baseUrl.replace(/\/$/, "")}/api/send`;
   const from = process.env.RESEND_FROM?.trim() || `no-reply@${process.env.EMAIL_DOMAIN}`;
 
