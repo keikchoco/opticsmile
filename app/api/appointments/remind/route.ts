@@ -41,18 +41,28 @@ export async function POST(req: Request) {
 
     let sent = 0;
     let failed = 0;
+    const failures: Array<{ appointmentId: string; reason: string; message?: string }> = [];
 
     // Send reminders for each appointment
     for (const appointmentId of appointmentIds) {
+      const appointmentIdStr = String(appointmentId);
       try {
         const result = await sendAppointmentReminderEmail(appointmentId);
         if (result.ok && result.sent) {
           sent++;
         } else {
           failed++;
+          const reason = result.reason ?? "unknown_failure";
+          const message = "message" in result ? result.message : undefined;
+          failures.push({ appointmentId: appointmentIdStr, reason, message });
+          console.error(
+            `Failed to send reminder for appointment ${appointmentIdStr}. reason=${reason}${message ? ` message=${message}` : ""}`,
+          );
         }
       } catch (err) {
-        console.error(`Failed to send reminder for appointment ${appointmentId}:`, err);
+        const message = err instanceof Error ? err.message : "Unknown error";
+        failures.push({ appointmentId: appointmentIdStr, reason: "exception", message });
+        console.error(`Failed to send reminder for appointment ${appointmentIdStr}:`, err);
         failed++;
       }
     }
@@ -64,6 +74,7 @@ export async function POST(req: Request) {
       total: appointmentIds.length,
       sent,
       failed,
+      failures,
     });
   } catch (err) {
     console.error("Error in appointment reminder job:", err);
