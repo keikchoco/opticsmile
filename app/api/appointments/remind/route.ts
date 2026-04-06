@@ -7,9 +7,14 @@ export async function POST(req: Request) {
     const vercelCronHeader = req.headers.get("x-vercel-cron");
     const authHeader = req.headers.get("authorization");
     const expectedToken = process.env.CRON_SECRET;
+    const userAgent = req.headers.get("user-agent")?.toLowerCase() ?? "";
 
-    const isVercelCron = vercelCronHeader === "true";
-    const hasValidAuth = expectedToken && authHeader === `Bearer ${expectedToken}`;
+    const parsedBearerToken = authHeader?.replace(/^Bearer\s+/i, "").trim();
+    const normalizedExpectedToken = expectedToken?.trim();
+
+    // Vercel may set x-vercel-cron with non-"true" values; presence is sufficient.
+    const isVercelCron = vercelCronHeader !== null || userAgent.includes("vercel-cron");
+    const hasValidAuth = Boolean(normalizedExpectedToken) && parsedBearerToken === normalizedExpectedToken;
     const isLocal = req.headers.get("host")?.includes("localhost");
 
     if (!isVercelCron && !hasValidAuth && !isLocal) {
