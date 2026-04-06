@@ -102,6 +102,7 @@ export default async function StaffHomePage() {
               ? [{ id: activeBranch.id, name: activeBranch.name, address: activeBranch.address, phone: activeBranch.phone }]
               : []
           }
+          allowBranchChange={false}
         />
       </section>
 

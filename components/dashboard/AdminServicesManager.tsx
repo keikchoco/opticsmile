@@ -52,6 +52,7 @@ type PackageItemPayload = {
 
 type Props = {
   branches: BranchRow[];
+  allowBranchChange?: boolean;
 };
 
 async function parseJson<T>(response: Response): Promise<T> {
@@ -116,7 +117,7 @@ function buildPackageItemsPayload(items: PackageItemForm[]): PackageItemPayload[
   return result;
 }
 
-export default function AdminServicesManager({ branches }: Props) {
+export default function AdminServicesManager({ branches, allowBranchChange = true }: Props) {
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [isLoadingServices, setIsLoadingServices] = useState(false);
@@ -723,9 +724,11 @@ export default function AdminServicesManager({ branches }: Props) {
           <p className="text-lg font-semibold text-slate-900">{selectedBranch.name}</p>
           <p className="text-sm text-slate-500">{selectedBranch.address || "No address"}</p>
         </div>
-        <Button variant="outline" onClick={changeBranch}>
-          Change Branch
-        </Button>
+        {allowBranchChange ? (
+          <Button variant="outline" onClick={changeBranch}>
+            Change Branch
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row">
