@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal } from "lucide-react";
+import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal, Bell } from "lucide-react";
 
 type BranchRow = { id: string; name: string };
 type DentistRow = { id: string; name: string };
@@ -158,6 +158,12 @@ export default function AdminAppointmentsManager() {
   const [onsiteDiscountValue, setOnsiteDiscountValue] = useState("");
   const [onsiteDiscountReason, setOnsiteDiscountReason] = useState("");
   const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
+
+  const [sendingReminderFor, setSendingReminderFor] = useState<string | null>(null);
+
+  const [batchReminderOpen, setBatchReminderOpen] = useState(false);
+  const [batchReminderScope, setBatchReminderScope] = useState<"today" | "tomorrow" | "both">("tomorrow");
+  const [isSendingBatchReminder, setIsSendingBatchReminder] = useState(false);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [extendAppointment, setExtendAppointment] = useState<AppointmentRow | null>(null);
@@ -482,6 +488,60 @@ export default function AdminAppointmentsManager() {
     }
   };
 
+  const handleSendReminder = async (appointmentId: string) => {
+    if (!appointmentId) return;
+
+    setSendingReminderFor(appointmentId);
+    try {
+      const response = await fetch(`/api/appointments/${appointmentId}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Failed to send reminder");
+      }
+
+      toast.success("Reminder email sent successfully");
+      closeActionMenu();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to send reminder");
+    } finally {
+      setSendingReminderFor(null);
+    }
+  };
+
+  const handleSendBatchReminder = async () => {
+    if (!batchReminderScope) return;
+
+    setIsSendingBatchReminder(true);
+    try {
+      const response = await fetch(`/api/appointments/remind-batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: batchReminderScope }),
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Failed to send batch reminders");
+      }
+
+      const result = (await response.json()) as { sent?: number; total?: number; failed?: number };
+      const message = result.sent === 0
+        ? `No pending reminders for ${batchReminderScope}`
+        : `Sent ${result.sent || 0} reminder${result.sent === 1 ? "" : "s"} (${result.failed || 0} failed)`;
+
+      toast.success(message);
+      setBatchReminderOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to send batch reminders");
+    } finally {
+      setIsSendingBatchReminder(false);
+    }
+  };
+
   const handleSettleOnsitePayment = async () => {
     if (!onsitePaymentAppointment) {
       return;
@@ -592,12 +652,96 @@ export default function AdminAppointmentsManager() {
           <p className="text-sm font-semibold text-slate-700">
             Showing <span className="text-[#1a73e8]">{filteredAppointments.length}</span> of {appointments.length} appointments
           </p>
-          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-          <DialogTrigger asChild>
-            <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
-              <Plus className="h-4 w-4" />
-              Walk-In
-            </Button>
+          <div className="flex items-center gap-2">
+            <Dialog open={batchReminderOpen} onOpenChange={setBatchReminderOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2">
+                  <Bell className="h-4 w-4" />
+                  Send Reminders
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Send Batch Reminders</DialogTitle>
+                  <DialogDescription>
+                    Send reminder emails to all patients with appointments on selected dates.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium text-slate-700 mb-2 block">
+                      Send reminders for:
+                    </label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="batch-scope"
+                          value="today"
+                          checked={batchReminderScope === "today"}
+                          onChange={(e) => setBatchReminderScope(e.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Today's appointments</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="batch-scope"
+                          value="tomorrow"
+                          checked={batchReminderScope === "tomorrow"}
+                          onChange={(e) => setBatchReminderScope(e.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Tomorrow's appointments</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="batch-scope"
+                          value="both"
+                          checked={batchReminderScope === "both"}
+                          onChange={(e) => setBatchReminderScope(e.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Both today and tomorrow</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                    <p>
+                      This will send reminder emails to all patients with appointments in the selected timeframe who haven't already received a reminder.
+                    </p>
+                  </div>
+                </div>
+
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => setBatchReminderOpen(false)}
+                    disabled={isSendingBatchReminder}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={handleSendBatchReminder}
+                    disabled={isSendingBatchReminder}
+                    className="bg-blue-600 hover:bg-blue-700"
+                  >
+                    {isSendingBatchReminder ? "Sending..." : "Send Reminders"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
+                  <Plus className="h-4 w-4" />
+                  Walk-In
+                </Button>
           </DialogTrigger>
           <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
             <DialogHeader>
@@ -770,6 +914,7 @@ export default function AdminAppointmentsManager() {
             </DialogFooter>
           </DialogContent>
           </Dialog>
+            </div>
         </div>
 
         <div className="grid gap-3 md:grid-cols-4">
@@ -966,6 +1111,15 @@ export default function AdminAppointmentsManager() {
                             >
                               <Pencil className="h-4 w-4" />
                               Edit appointment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSendReminder(appointment.id)}
+                              disabled={appointment.status === "cancelled" || sendingReminderFor === appointment.id}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                            >
+                              <Bell className="h-4 w-4" />
+                              {sendingReminderFor === appointment.id ? "Sending..." : "Send reminder"}
                             </button>
                             <button
                               type="button"
