@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
-import { HandCoins, Pencil, Plus, CalendarPlus } from "lucide-react";
+import { HandCoins, Pencil, Plus, CalendarPlus, Bell, MoreHorizontal } from "lucide-react";
 
 type Appointment = {
   id: string;
@@ -107,6 +107,7 @@ export default function StaffAppointmentsPage() {
   const [statusFilter, setStatusFilter] = useState<"all" | string>("all");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<"all" | "unpaid" | "partial" | "paid">("all");
   const [query, setQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -141,6 +142,16 @@ export default function StaffAppointmentsPage() {
   const [onsiteDiscountValue, setOnsiteDiscountValue] = useState("");
   const [onsiteDiscountReason, setOnsiteDiscountReason] = useState("");
   const [isOnsitePaymentSaving, setIsOnsitePaymentSaving] = useState(false);
+  const [sendingReminderFor, setSendingReminderFor] = useState<string | null>(null);
+  const [actionMenu, setActionMenu] = useState<{
+    row: Appointment;
+    top: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
+  const [batchReminderOpen, setBatchReminderOpen] = useState(false);
+  const [batchReminderScope, setBatchReminderScope] = useState<"today" | "tomorrow" | "both">("tomorrow");
+  const [isSendingBatchReminder, setIsSendingBatchReminder] = useState(false);
   const [extendAppointment, setExtendAppointment] = useState<Appointment | null>(null);
   const [createForm, setCreateForm] = useState({
     patientId: "",
@@ -150,6 +161,22 @@ export default function StaffAppointmentsPage() {
     selectedSlot: "",
     notes: "",
   });
+
+  const closeActionMenu = () => setActionMenu(null);
+  const openActionMenu = (event: MouseEvent<HTMLButtonElement>, row: Appointment) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const viewportPadding = 8;
+    const estimatedMenuHeight = 210;
+    const openUp = rect.bottom + estimatedMenuHeight > window.innerHeight - viewportPadding;
+
+    setActionMenu({
+      row,
+      left: Math.min(rect.right, window.innerWidth - viewportPadding),
+      top: openUp ? Math.max(viewportPadding, rect.top - viewportPadding) : rect.bottom + viewportPadding,
+      openUp,
+    });
+  };
+  const pageSize = 10;
 
   async function load() {
     setLoading(true);
@@ -449,6 +476,57 @@ export default function StaffAppointmentsPage() {
     }
   }
 
+  async function handleSendReminder(appointmentId: string) {
+    if (!appointmentId) return;
+
+    setSendingReminderFor(appointmentId);
+    try {
+      const response = await fetch(`/api/appointments/${appointmentId}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to send reminder");
+      }
+
+      toast.success("Reminder email sent successfully");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to send reminder");
+    } finally {
+      setSendingReminderFor(null);
+    }
+  }
+
+  async function handleSendBatchReminder() {
+    setIsSendingBatchReminder(true);
+    try {
+      const response = await fetch("/api/appointments/remind-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: batchReminderScope }),
+      });
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to send batch reminders");
+      }
+
+      const result = (await response.json()) as { sent?: number; failed?: number };
+      const message = result.sent === 0
+        ? `No pending reminders for ${batchReminderScope}`
+        : `Sent ${result.sent || 0} reminder${result.sent === 1 ? "" : "s"} (${result.failed || 0} failed)`;
+
+      toast.success(message);
+      setBatchReminderOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to send batch reminders");
+    } finally {
+      setIsSendingBatchReminder(false);
+    }
+  }
+
   const normalizedQuery = query.trim().toLowerCase();
   const filteredRows = rows.filter((row) => {
     if (statusFilter !== "all" && row.status !== statusFilter) {
@@ -468,6 +546,39 @@ export default function StaffAppointmentsPage() {
       row.payment_status ?? "",
     ].join(" ").toLowerCase().includes(normalizedQuery);
   });
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedRows = filteredRows.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [query, statusFilter, paymentStatusFilter]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  useEffect(() => {
+    if (!actionMenu) {
+      return;
+    }
+
+    const handleViewportChange = () => setActionMenu(null);
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("scroll", handleViewportChange, true);
+
+    return () => {
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("scroll", handleViewportChange, true);
+    };
+  }, [actionMenu]);
+
+  const menuRow = actionMenu?.row ?? null;
+  const menuTop = actionMenu?.top ?? 0;
+  const menuLeft = actionMenu?.left ?? 0;
+  const menuOpenUp = actionMenu?.openUp ?? false;
 
   const pendingCount = rows.filter((row) => row.status === "pending").length;
   const confirmedCount = rows.filter((row) => row.status === "confirmed").length;
@@ -528,6 +639,86 @@ export default function StaffAppointmentsPage() {
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
               {loading ? "Refreshing..." : "Refresh"}
             </Button>
+            <Dialog open={batchReminderOpen} onOpenChange={setBatchReminderOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2">
+                  <Bell className="h-4 w-4" />
+                  Send Reminders
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Send Batch Reminders</DialogTitle>
+                  <DialogDescription>
+                    Send reminder emails to patients with appointments on selected dates.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-sm font-medium text-slate-700 mb-2 block">
+                      Send reminders for:
+                    </label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="staff-batch-scope"
+                          value="today"
+                          checked={batchReminderScope === "today"}
+                          onChange={(event) => setBatchReminderScope(event.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Today&apos;s appointments</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="staff-batch-scope"
+                          value="tomorrow"
+                          checked={batchReminderScope === "tomorrow"}
+                          onChange={(event) => setBatchReminderScope(event.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Tomorrow&apos;s appointments</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="staff-batch-scope"
+                          value="both"
+                          checked={batchReminderScope === "both"}
+                          onChange={(event) => setBatchReminderScope(event.target.value as "today" | "tomorrow" | "both")}
+                          className="rounded"
+                        />
+                        <span className="text-sm text-slate-700">Both today and tomorrow</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                    This sends reminders only for appointments without a prior reminder timestamp.
+                  </div>
+                </div>
+
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    onClick={() => setBatchReminderOpen(false)}
+                    disabled={isSendingBatchReminder}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => void handleSendBatchReminder()}
+                    disabled={isSendingBatchReminder}
+                    className="bg-blue-600 hover:bg-blue-700"
+                  >
+                    {isSendingBatchReminder ? "Sending..." : "Send Reminders"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
             <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
               <DialogTrigger asChild>
                 <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
@@ -696,7 +887,7 @@ export default function StaffAppointmentsPage() {
               No appointments found.
             </div>
           ) : null}
-          {filteredRows.map((row) => (
+          {paginatedRows.map((row) => (
             <article key={row.id} className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -738,37 +929,18 @@ export default function StaffAppointmentsPage() {
                     </option>
                   ))}
                 </select>
-                <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
-                  <Pencil className="mr-1 h-4 w-4" />
-                  Edit Statuses
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setExtendAppointment(row)}
-                  disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
-                >
-                  <CalendarPlus className="mr-1 h-4 w-4" />
-                  Request Follow-up
-                </Button>
-                {Number(row.outstanding_amount ?? 0) > 0 ? (
+                <div className="relative">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      setOnsitePaymentRow(row);
-                      setOnsitePaymentNote("");
-                      const hasDiscount = Number(row.discount_amount ?? 0) > 0;
-                      setOnsiteDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
-                      setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
-                      setOnsiteDiscountReason(String(row.discount_reason ?? ""));
-                    }}
-                    className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                    onClick={(event) => openActionMenu(event, row)}
+                    aria-label="Open appointment actions"
+                    aria-expanded={actionMenu?.row.id === row.id}
                   >
-                    <HandCoins className="mr-1 h-4 w-4" />
-                    Settle Onsite
+                    <MoreHorizontal className="mr-1 h-4 w-4" />
+                    Actions
                   </Button>
-                ) : null}
+                </div>
               </div>
             </article>
           ))}
@@ -797,7 +969,7 @@ export default function StaffAppointmentsPage() {
                   </td>
                 </tr>
               ) : null}
-              {filteredRows.map((row) => (
+              {paginatedRows.map((row) => (
                 <tr key={row.id} className="border-t border-slate-100">
                   <td className="px-3 py-3 font-medium text-slate-900">{row.patient}</td>
                   <td className="px-3 py-3">
@@ -840,43 +1012,15 @@ export default function StaffAppointmentsPage() {
                   <td className="px-3 py-3 text-right text-slate-600">{formatPhpAmount(Number(row.paid_amount ?? 0))}</td>
                   <td className="px-3 py-3 text-right font-medium text-slate-900">{formatPhpAmount(Number(row.outstanding_amount ?? 0))}</td>
                   <td className="px-3 py-3">
-                    <div className="flex justify-end gap-2">
-                      {Number(row.outstanding_amount ?? 0) > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOnsitePaymentRow(row);
-                            setOnsitePaymentNote("");
-                            const hasDiscount = Number(row.discount_amount ?? 0) > 0;
-                            setOnsiteDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
-                            setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
-                            setOnsiteDiscountReason(String(row.discount_reason ?? ""));
-                          }}
-                          className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50"
-                          title="Settle onsite payment"
-                          aria-label="Settle onsite payment"
-                        >
-                          <HandCoins className="h-4 w-4" />
-                        </button>
-                      ) : null}
+                    <div className="relative flex items-center justify-end">
                       <button
                         type="button"
-                        onClick={() => setExtendAppointment(row)}
-                        className="rounded p-1.5 text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        title="Request follow-up"
-                        aria-label="Request follow-up"
-                        disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+                        onClick={(event) => openActionMenu(event, row)}
+                        className="rounded p-1 border border-black/40 hover:cursor-pointer text-slate-600 hover:bg-slate-100"
+                        aria-label="Open appointment actions"
+                        aria-expanded={actionMenu?.row.id === row.id}
                       >
-                        <CalendarPlus className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(row)}
-                        className="rounded p-1.5 text-slate-600 hover:bg-slate-100"
-                        title="Edit appointment"
-                        aria-label="Edit appointment"
-                      >
-                        <Pencil className="h-4 w-4" />
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
                     </div>
                   </td>
@@ -885,6 +1029,117 @@ export default function StaffAppointmentsPage() {
             </tbody>
           </table>
         </div>
+
+        {menuRow ? (
+          <>
+            <button
+              type="button"
+              aria-hidden="true"
+              tabIndex={-1}
+              onClick={closeActionMenu}
+              className="fixed inset-0 z-40 cursor-default bg-transparent"
+            />
+            <div
+              className="fixed z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+              style={{
+                top: `${menuTop}px`,
+                left: `${menuLeft}px`,
+                transform: `translate(-100%, ${menuOpenUp ? "-100%" : "0"})`,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  closeActionMenu();
+                  openEditModal(menuRow);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-4 w-4" />
+                Edit appointment
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeActionMenu();
+                  void handleSendReminder(menuRow.id);
+                }}
+                disabled={menuRow.status === "cancelled" || sendingReminderFor === menuRow.id}
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+              >
+                <Bell className="h-4 w-4" />
+                {sendingReminderFor === menuRow.id ? "Sending..." : "Send reminder"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeActionMenu();
+                  if (
+                    menuRow.patient_id &&
+                    menuRow.branch_id &&
+                    menuRow.dentist_id &&
+                    menuRow.status !== "cancelled"
+                  ) {
+                    setExtendAppointment(menuRow);
+                  }
+                }}
+                disabled={!menuRow.patient_id || !menuRow.branch_id || !menuRow.dentist_id || menuRow.status === "cancelled"}
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+              >
+                <CalendarPlus className="h-4 w-4" />
+                Request follow-up
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  closeActionMenu();
+                  if (Number(menuRow.outstanding_amount ?? 0) > 0) {
+                    setOnsitePaymentRow(menuRow);
+                    setOnsitePaymentNote("");
+                    const hasDiscount = Number(menuRow.discount_amount ?? 0) > 0;
+                    setOnsiteDiscountType(hasDiscount ? (menuRow.discount_type ?? "flat") : "none");
+                    setOnsiteDiscountValue(hasDiscount ? String(Number(menuRow.discount_value ?? menuRow.discount_amount ?? 0)) : "");
+                    setOnsiteDiscountReason(String(menuRow.discount_reason ?? ""));
+                  }
+                }}
+                disabled={Number(menuRow.outstanding_amount ?? 0) <= 0}
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+              >
+                <HandCoins className="h-4 w-4" />
+                Settle onsite payment
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {filteredRows.length > 0 ? (
+          <div className="mt-3 flex flex-col gap-2 border-t border-slate-200 px-1 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-600">
+              Page {safeCurrentPage} of {totalPages}
+              <span className="ml-2 text-slate-500">
+                Showing {(safeCurrentPage - 1) * pageSize + 1}-{Math.min(safeCurrentPage * pageSize, filteredRows.length)} of {filteredRows.length}
+              </span>
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                disabled={safeCurrentPage <= 1}
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                disabled={safeCurrentPage >= totalPages}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <Dialog open={Boolean(editingId)} onOpenChange={(open) => !open && setEditingId(null)}>
           <DialogContent className="max-w-md">
