@@ -238,6 +238,8 @@ export async function finalizeMayaIntentByReference(
     return { ok: false, reason: "invalid_appointment_reference" as const };
   }
 
+  const now = new Date().toISOString();
+
   const appointment = await db.collection("appointments").findOne(
     { _id: intent.appointment_id },
     { projection: { status: 1, forfeited_reason: 1 } },
@@ -258,7 +260,6 @@ export async function finalizeMayaIntentByReference(
     return { ok: true, finalized: false, status: "failed" as const };
   }
 
-  const now = new Date().toISOString();
   const existingPayment = await db.collection("payments").findOne(
     { provider: "maya", provider_reference: intent.checkout_id },
     { projection: { _id: 1 } },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -9,7 +9,7 @@ import { useForm } from "@tanstack/react-form";
 import z from "zod";
 import clsx from "clsx";
 
-export default function LoginPage() {
+function LoginPageContent() {
   const formSchema = z.object({
     email: z.email("Invalid email address"),
     password: z
@@ -375,5 +375,13 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+      <LoginPageContent />
+    </Suspense>
   );
 }

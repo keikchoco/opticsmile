@@ -2770,6 +2770,8 @@ export async function payableAppointmentsForPatient(patientId: string) {
           status: 1,
           service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Dental Service"] },
           service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
+          downpayment_type: { $ifNull: [{ $first: "$service_doc.downpayment_type" }, "percent"] },
+          downpayment_value: { $ifNull: [{ $first: "$service_doc.downpayment_value" }, 50] },
           downpayment_percentage: { $ifNull: [{ $first: "$service_doc.downpayment_percentage" }, 50] },
           payment_docs: 1,
         },
@@ -2786,6 +2788,8 @@ export async function payableAppointmentsForPatient(patientId: string) {
       status?: AppointmentStatus;
       service_name?: string;
       service_price?: number;
+      downpayment_type?: string;
+      downpayment_value?: number;
       downpayment_percentage?: number;
       payment_docs?: Array<{
         amount?: number;
