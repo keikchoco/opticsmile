@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
+import AppointmentPaymentsModal from "@/components/dashboard/AppointmentPaymentsModal";
 import { toast } from "sonner";
 import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal, Bell } from "lucide-react";
 
@@ -970,6 +971,7 @@ export default function AdminAppointmentsManager() {
                 <TableHead className="w-32">Discount</TableHead>
                 <TableHead className="w-24 text-right">Paid</TableHead>
                 <TableHead className="w-24 text-right">To Pay</TableHead>
+                <TableHead className="w-20">Receipts</TableHead>
                 <TableHead className="w-20">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -1033,6 +1035,17 @@ export default function AdminAppointmentsManager() {
                   </TableCell>
                   <TableCell className="text-right text-sm font-medium text-slate-900">
                     {formatPhpAmount(Number(appointment.outstanding_amount ?? 0))}
+                  </TableCell>
+                  <TableCell>
+                    {appointment.payment_status === "unpaid" ? (
+                      <span className="text-xs text-slate-400">-</span>
+                    ) : (
+                      <AppointmentPaymentsModal
+                        appointmentId={appointment.id}
+                        label="View"
+                        className="inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                      />
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="relative flex items-center justify-end">

@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
+import AppointmentPaymentsModal from "@/components/dashboard/AppointmentPaymentsModal";
 import { HandCoins, Pencil, Plus, CalendarPlus, Bell, MoreHorizontal } from "lucide-react";
 
 type Appointment = {
@@ -958,13 +959,14 @@ export default function StaffAppointmentsPage() {
                 <th className="px-3 py-3">Discount</th>
                 <th className="px-3 py-3 text-right">Paid</th>
                 <th className="px-3 py-3 text-right">To Pay</th>
+                <th className="px-3 py-3 text-right">Receipts</th>
                 <th className="px-3 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-6 text-center text-slate-500" colSpan={9}>
+                  <td className="px-3 py-6 text-center text-slate-500" colSpan={10}>
                     No appointments found.
                   </td>
                 </tr>
@@ -1011,6 +1013,17 @@ export default function StaffAppointmentsPage() {
                   </td>
                   <td className="px-3 py-3 text-right text-slate-600">{formatPhpAmount(Number(row.paid_amount ?? 0))}</td>
                   <td className="px-3 py-3 text-right font-medium text-slate-900">{formatPhpAmount(Number(row.outstanding_amount ?? 0))}</td>
+                  <td className="px-3 py-3">
+                    {row.payment_status === "unpaid" ? (
+                      <span className="text-xs text-slate-400">-</span>
+                    ) : (
+                      <AppointmentPaymentsModal
+                        appointmentId={row.id}
+                        label="View"
+                        className="inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                      />
+                    )}
+                  </td>
                   <td className="px-3 py-3">
                     <div className="relative flex items-center justify-end">
                       <button

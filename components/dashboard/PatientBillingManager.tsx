@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDownpaymentSummary } from "@/lib/downpayment";
+import PaymentReceiptModal from "@/components/dashboard/PaymentReceiptModal";
 
 type PaymentRow = {
   id: string;
@@ -354,6 +355,7 @@ export function PatientBillingManager({
                 <TableHead>Discount</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead className="text-center">Receipt</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -407,6 +409,13 @@ export function PatientBillingManager({
                     }`}>
                       {payment.status}
                     </span>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <PaymentReceiptModal
+                      paymentId={payment.id}
+                      label="View"
+                      className="inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                    />
                   </TableCell>
                 </TableRow>
               ))}

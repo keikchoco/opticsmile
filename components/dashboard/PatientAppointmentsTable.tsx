@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import AppointmentPaymentsModal from "@/components/dashboard/AppointmentPaymentsModal";
 import {
   Dialog,
   DialogContent,
@@ -229,6 +230,7 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
             <TableHead className="text-right">Paid</TableHead>
             <TableHead className="text-right">Balance</TableHead>
             <TableHead className="text-center">Payment</TableHead>
+            <TableHead className="text-center">Receipts</TableHead>
             <TableHead className="text-center">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -300,6 +302,17 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
                     <span className="text-xs font-medium text-amber-700">Partially Paid</span>
                   ) : (
                     <span className="text-xs font-medium text-slate-400">Paid</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-center">
+                  {appointment.payment_status === "unpaid" ? (
+                    <span className="text-xs text-slate-400">-</span>
+                  ) : (
+                    <AppointmentPaymentsModal
+                      appointmentId={appointment.id}
+                      label="View"
+                      className="inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                    />
                   )}
                 </TableCell>
                 <TableCell className="text-center">

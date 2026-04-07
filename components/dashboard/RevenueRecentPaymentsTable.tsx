@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import PaymentReceiptModal from "@/components/dashboard/PaymentReceiptModal";
 
 type RevenuePaymentRow = {
   id: string;
@@ -165,6 +166,11 @@ export default function RevenueRecentPaymentsTable({ payments }: Props) {
                 <p className="mt-1 text-sm text-[#5f7390]">Discount: {formatDiscount(payment)}</p>
                 <p className="mt-1 text-sm text-[#5f7390]">Status: {payment.status}</p>
                 <p className="mt-1 text-sm text-[#5f7390]">{formatDate(payment.createdAt)}</p>
+                <PaymentReceiptModal
+                  paymentId={payment.id}
+                  label="View Receipt"
+                  className="mt-2 inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                />
               </div>
               <PaymentDetailsDialog payment={payment} />
             </div>
@@ -183,6 +189,7 @@ export default function RevenueRecentPaymentsTable({ payments }: Props) {
               <th className="px-3 py-2 font-medium">Discount</th>
               <th className="px-3 py-2 font-medium">Status</th>
               <th className="px-3 py-2 font-medium">Date</th>
+              <th className="px-3 py-2 font-medium">Receipt</th>
               <th className="px-3 py-2 font-medium">Action</th>
             </tr>
           </thead>
@@ -196,13 +203,20 @@ export default function RevenueRecentPaymentsTable({ payments }: Props) {
                 <td className="px-3 py-3 text-[#445a75]">{payment.status}</td>
                 <td className="px-3 py-3 text-[#445a75]">{formatDate(payment.createdAt)}</td>
                 <td className="px-3 py-3">
+                  <PaymentReceiptModal
+                    paymentId={payment.id}
+                    label="View"
+                    className="inline-flex rounded-md border border-[#1a73e8] px-2.5 py-1 text-xs font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                  />
+                </td>
+                <td className="px-3 py-3">
                   <PaymentDetailsDialog payment={payment} />
                 </td>
               </tr>
             ))}
             {payments.length === 0 ? (
               <tr>
-                <td className="px-3 py-4 text-[#6f84a0]" colSpan={7}>
+                <td className="px-3 py-4 text-[#6f84a0]" colSpan={8}>
                   No payments in this range.
                 </td>
               </tr>
