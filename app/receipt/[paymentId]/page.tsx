@@ -77,7 +77,7 @@ export default async function PaymentReceiptPage({
   }
 
   const resolvedParams = await params;
-  const resolvedSearchParams = await (searchParams ?? Promise.resolve({}));
+  const resolvedSearchParams = (await (searchParams ?? Promise.resolve({}))) as { embedded?: string | string[] };
   const embeddedRaw = Array.isArray(resolvedSearchParams.embedded)
     ? resolvedSearchParams.embedded[0]
     : resolvedSearchParams.embedded;
