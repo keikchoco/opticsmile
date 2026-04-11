@@ -288,7 +288,16 @@ export default async function AdminRevenueReportPage({
     branchNameById.set(typedRow._id.toHexString(), String(typedRow.name ?? "Unassigned"));
   }
 
-  const appointmentById = new Map<string, { appointmentDate: string; bookedForName: string; patientId: string | null }>();
+  const appointmentById = new Map<
+    string,
+    {
+      appointmentDate: string;
+      bookedForName: string;
+      patientId: string | null;
+      branchId: string | null;
+      branchName: string;
+    }
+  >();
   for (const row of appointmentRows) {
     const typedRow = row as {
       _id: ObjectId;
