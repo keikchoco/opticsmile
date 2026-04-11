@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { ObjectId } from "mongodb";
 
 function normalizeDateStart(value: string) {
   const date = new Date(`${value}T00:00:00`);
@@ -82,44 +83,66 @@ export async function GET(req: Request) {
   const range = String(searchParams.get("range") ?? "30d");
   const startRaw = String(searchParams.get("start") ?? "");
   const endRaw = String(searchParams.get("end") ?? "");
+  const branchRaw = String(searchParams.get("branch") ?? "all");
 
   const { start, end, hasRange } = resolveRange(range, startRaw, endRaw);
+  const selectedBranchObjectId = ObjectId.isValid(branchRaw) ? new ObjectId(branchRaw) : null;
 
   const db = await getDb();
+  const selectedBranchName = selectedBranchObjectId
+    ? String(
+        (await db.collection("branches").findOne({ _id: selectedBranchObjectId }, { projection: { name: 1 } }))?.name ??
+          "Unknown branch",
+      )
+    : "All branches";
+
+  const pipeline: Record<string, unknown>[] = [
+    {
+      $match: {
+        permanently_deleted: { $ne: true },
+        forfeited_reason: { $ne: "downpayment_timeout" },
+      },
+    },
+  ];
+
+  if (selectedBranchObjectId) {
+    pipeline.push({
+      $match: {
+        branch_id: selectedBranchObjectId,
+      },
+    });
+  }
+
+  pipeline.push(
+    { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
+    { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
+    { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+    {
+      $addFields: {
+        service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Unassigned"] },
+        service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
+        paid_amount: { $sum: "$payment_docs.amount" },
+        branch_name: { $ifNull: [{ $first: "$branch_doc.name" }, "Unassigned"] },
+      },
+    },
+    {
+      $project: {
+        _id: 1,
+        appointment_date: 1,
+        status: 1,
+        service_name: 1,
+        service_price: 1,
+        paid_amount: 1,
+        branch_name: 1,
+      },
+    },
+    { $sort: { _id: -1 } },
+    { $limit: 5000 },
+  );
+
   const sourceRows = await db
     .collection("appointments")
-    .aggregate([
-      {
-        $match: {
-          permanently_deleted: { $ne: true },
-          forfeited_reason: { $ne: "downpayment_timeout" },
-        },
-      },
-      { $lookup: { from: "services", localField: "service_id", foreignField: "_id", as: "service_doc" } },
-      { $lookup: { from: "payments", localField: "_id", foreignField: "appointment_id", as: "payment_docs" } },
-      { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
-      {
-        $addFields: {
-          service_name: { $ifNull: [{ $first: "$service_doc.name" }, "Unassigned"] },
-          service_price: { $ifNull: [{ $first: "$service_doc.price" }, 0] },
-          paid_amount: { $sum: "$payment_docs.amount" },
-          branch_name: { $ifNull: [{ $first: "$branch_doc.name" }, "Unassigned"] },
-        },
-      },
-      {
-        $project: {
-          _id: 1,
-          appointment_date: 1,
-          status: 1,
-          service_name: 1,
-          service_price: 1,
-          paid_amount: 1,
-          branch_name: 1,
-        },
-      },
-      { $sort: { _id: -1 } },
-      { $limit: 5000 },
-    ])
+    .aggregate(pipeline)
     .toArray();
 
   const appointments = sourceRows
@@ -185,6 +208,7 @@ export async function GET(req: Request) {
     { Metric: "Range", Value: range },
     { Metric: "Start", Value: startRaw || "-" },
     { Metric: "End", Value: endRaw || "-" },
+    { Metric: "Branch", Value: selectedBranchName },
     { Metric: "Tracked Appointments", Value: appointments.length },
     { Metric: "Distinct Services", Value: services.length },
     { Metric: "Distinct Branches", Value: branches.length },

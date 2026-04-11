@@ -2,15 +2,7 @@
 import { BookCheck, Cross, ToolCase, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useState, type MouseEvent } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { type MouseEvent } from "react";
 
 const services = [
   {
@@ -52,8 +44,6 @@ const aboutPoints = [
 ];
 
 export default function HomePage() {
-  const [openContactModal, setOpenContactModal] = useState(false);
-
   const scrollToServices = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     document.getElementById("services")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -206,60 +196,49 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Booking Section */}
+      {/* Contact Section */}
       <section className="my-16 flex flex-col items-center gap-8 max-w-7xl mx-auto relative w-full px-6" id="contact">
         <Image src={"/Booking.png"} width={1800} height={800} alt="Booking Image" className="w-full h-full absolute rounded-3xl object-cover" />
         <div className="z-10 w-full px-10 py-24 flex flex-col justify-center items-start gap-6">
-          <h1 className="text-[#1976D2] text-4xl font-bold text-center">Let's create your Perfect <span className="text-[#00A3AF]">Smile</span></h1>
-          <p className="text-black/70 text-lg text-center w-full md:text-left">Appointments available this week</p>
+          <h1 className="text-[#1976D2] text-4xl font-bold text-center">
+            Contact <span className="text-[#00A3AF]">Us</span>
+          </h1>
+          <p className="text-black/70 text-lg text-center w-full md:text-left">
+            Reach us directly using the details below.
+          </p>
 
-          <div className="flex flex-col md:flex-row items-center gap-4 w-full md:w-fit">
+          <div className="grid w-full gap-4 md:max-w-xl">
+            <div className="rounded-xl bg-white/90 p-4 shadow-sm">
+              <p className="text-sm font-semibold text-[#1976D2]">Contact Number</p>
+              <a
+                href="tel:09177171202"
+                className="text-base text-slate-800 underline underline-offset-2 hover:text-[#1976D2]"
+              >
+                09177171202
+              </a>
+            </div>
+
+            <div className="rounded-xl bg-white/90 p-4 shadow-sm">
+              <p className="text-sm font-semibold text-[#1976D2]">Email Address</p>
+              <a
+                href="mailto:suguitanodie@gmail.com"
+                className="text-base text-slate-800 underline underline-offset-2 hover:text-[#1976D2]"
+              >
+                suguitanodie@gmail.com
+              </a>
+            </div>
+          </div>
+
+          <div className="flex w-full md:w-fit">
             <a
               href="/login"
               className="bg-blue-600 text-white px-6 py-3 rounded-lg text-sm lg:text-lg font-semibold hover:bg-blue-700 w-full text-nowrap text-center"
             >
               Book Appointment
             </a>
-            <button
-              type="button"
-              onClick={() => setOpenContactModal(true)}
-              className="bg-white text-blue-600 border border-blue-600 px-6 py-3 rounded-lg text-sm w-full text-center lg:text-lg font-semibold hover:bg-blue-100"
-            >
-              Contact Us
-            </button>
           </div>
         </div>
       </section>
-
-      <Dialog open={openContactModal} onOpenChange={setOpenContactModal}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Contact Us</DialogTitle>
-            <DialogDescription>Reach us directly using the details below.</DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-2 text-sm text-slate-700">
-            <p>
-              <span className="font-medium text-slate-900">Contact number:</span>{" "}
-              09177171202
-            </p>
-            <p>
-              <span className="font-medium text-slate-900">Email:</span>{" "}
-              suguitanodie@gmail.com
-            </p>
-          </div>
-
-          <DialogFooter>
-            <button
-              type="button"
-              onClick={() => setOpenContactModal(false)}
-              className="rounded-lg bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1666cd]"
-            >
-              Close
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Footer */}
       <footer className="bg-[#1976D2] text-white py-8 mt-2 font-semibold">

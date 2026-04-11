@@ -1,13 +1,20 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { ObjectId } from "mongodb";
 import Link from "next/link";
 
 type SearchParams = {
   range?: string | string[];
   start?: string | string[];
   end?: string | string[];
+  branch?: string | string[];
   sp?: string | string[];
   bp?: string | string[];
+};
+
+type BranchOption = {
+  id: string;
+  name: string;
 };
 
 type ServiceAggregateRow = {
@@ -30,6 +37,7 @@ type AppointmentRow = {
   serviceName: string;
   servicePrice: number;
   paidAmount: number;
+  branchId: string | null;
   branchName: string;
 };
 
@@ -120,6 +128,7 @@ function buildHref(params: {
   range: string;
   start: string;
   end: string;
+  branch: string;
   sp?: number;
   bp?: number;
 }) {
@@ -133,6 +142,9 @@ function buildHref(params: {
   if (params.end) {
     qs.set("end", params.end);
   }
+  if (params.branch && params.branch !== "all") {
+    qs.set("branch", params.branch);
+  }
   if (params.sp && params.sp > 1) {
     qs.set("sp", String(params.sp));
   }
@@ -143,7 +155,7 @@ function buildHref(params: {
   return suffix ? `/dashboard/admin/reports/services?${suffix}` : "/dashboard/admin/reports/services";
 }
 
-function buildExportHref(params: { range: string; start: string; end: string }) {
+function buildExportHref(params: { range: string; start: string; end: string; branch: string }) {
   const qs = new URLSearchParams();
   if (params.range) {
     qs.set("range", params.range);
@@ -153,6 +165,9 @@ function buildExportHref(params: { range: string; start: string; end: string }) 
   }
   if (params.end) {
     qs.set("end", params.end);
+  }
+  if (params.branch && params.branch !== "all") {
+    qs.set("branch", params.branch);
   }
   const suffix = qs.toString();
   return suffix ? `/api/reports/services/export?${suffix}` : "/api/reports/services/export";
@@ -172,11 +187,22 @@ export default async function AdminServicesReportPage({
   const range = single(resolvedParams.range) ?? "30d";
   const startRaw = single(resolvedParams.start) ?? "";
   const endRaw = single(resolvedParams.end) ?? "";
+  const branchRaw = single(resolvedParams.branch) ?? "all";
   const servicePage = pageNum(single(resolvedParams.sp));
   const branchPage = pageNum(single(resolvedParams.bp));
   const { start, end, hasRange } = resolveRange(range, startRaw, endRaw);
 
   const db = await getDb();
+  const allBranchesRaw = await db
+    .collection("branches")
+    .find({}, { projection: { _id: 1, name: 1 } })
+    .sort({ name: 1 })
+    .toArray();
+  const branchOptions: BranchOption[] = allBranchesRaw
+    .map((row) => ({ id: row._id.toHexString(), name: String(row.name ?? "") }))
+    .filter((row) => row.name);
+  const selectedBranchId = branchOptions.some((branch) => branch.id === branchRaw) ? branchRaw : "all";
+
   const sourceRows = await db
     .collection("appointments")
     .aggregate([
@@ -199,6 +225,7 @@ export default async function AdminServicesReportPage({
           service_name: 1,
           service_price: 1,
           paid_amount: 1,
+          branch_id: 1,
           branch_name: 1,
         },
       },
@@ -209,6 +236,7 @@ export default async function AdminServicesReportPage({
 
   const appointments: AppointmentRow[] = sourceRows.map((row) => {
     const id = row._id.toHexString();
+    const branchId = row.branch_id instanceof ObjectId ? row.branch_id.toHexString() : null;
     return {
       id,
       appointmentDate: toDate(row.appointment_date, id),
@@ -216,6 +244,7 @@ export default async function AdminServicesReportPage({
       serviceName: String(row.service_name ?? "Unassigned"),
       servicePrice: Number(row.service_price ?? 0),
       paidAmount: Number(row.paid_amount ?? 0),
+      branchId,
       branchName: String(row.branch_name ?? "Unassigned"),
     };
   });
@@ -228,6 +257,9 @@ export default async function AdminServicesReportPage({
       return false;
     }
     if (end && item.appointmentDate > end) {
+      return false;
+    }
+    if (selectedBranchId !== "all" && item.branchId !== selectedBranchId) {
       return false;
     }
     return true;
@@ -292,7 +324,7 @@ export default async function AdminServicesReportPage({
       </div>
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
-        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" method="get">
+        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6" method="get">
           <div className="space-y-1 lg:col-span-2">
             <label htmlFor="range" className="text-sm font-medium text-[#1d314d]">
               Range
@@ -338,7 +370,26 @@ export default async function AdminServicesReportPage({
             />
           </div>
 
-          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-1">
+          <div className="space-y-1">
+            <label htmlFor="branch" className="text-sm font-medium text-[#1d314d]">
+              Branch
+            </label>
+            <select
+              id="branch"
+              name="branch"
+              defaultValue={selectedBranchId}
+              className="h-10 w-full rounded-lg border border-[#d8e3f1] bg-white px-3 text-sm text-[#1d314d]"
+            >
+              <option value="all">All branches</option>
+              {branchOptions.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2">
             <button
               type="submit"
               className="h-10 flex-1 rounded-lg bg-[#1a73e8] px-4 text-sm font-medium text-white transition hover:bg-[#1767cf]"
@@ -346,7 +397,7 @@ export default async function AdminServicesReportPage({
               Apply
             </button>
             <Link
-              href={buildExportHref({ range, start: startRaw, end: endRaw })}
+              href={buildExportHref({ range, start: startRaw, end: endRaw, branch: selectedBranchId })}
               className="inline-flex h-10 items-center rounded-lg border border-[#d8e3f1] px-4 text-sm font-medium text-[#445a75]"
             >
               Export XLSX
@@ -433,7 +484,14 @@ export default async function AdminServicesReportPage({
           </p>
           <div className="flex items-center gap-2">
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, sp: currentServicePage - 1, bp: currentBranchPage })}
+              href={buildHref({
+                range,
+                start: startRaw,
+                end: endRaw,
+                branch: selectedBranchId,
+                sp: currentServicePage - 1,
+                bp: currentBranchPage,
+              })}
               aria-disabled={currentServicePage <= 1}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",
@@ -445,7 +503,14 @@ export default async function AdminServicesReportPage({
               Previous
             </Link>
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, sp: currentServicePage + 1, bp: currentBranchPage })}
+              href={buildHref({
+                range,
+                start: startRaw,
+                end: endRaw,
+                branch: selectedBranchId,
+                sp: currentServicePage + 1,
+                bp: currentBranchPage,
+              })}
               aria-disabled={currentServicePage >= totalServicePages}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",
@@ -484,7 +549,14 @@ export default async function AdminServicesReportPage({
           </p>
           <div className="flex items-center gap-2">
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, sp: currentServicePage, bp: currentBranchPage - 1 })}
+              href={buildHref({
+                range,
+                start: startRaw,
+                end: endRaw,
+                branch: selectedBranchId,
+                sp: currentServicePage,
+                bp: currentBranchPage - 1,
+              })}
               aria-disabled={currentBranchPage <= 1}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",
@@ -496,7 +568,14 @@ export default async function AdminServicesReportPage({
               Previous
             </Link>
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, sp: currentServicePage, bp: currentBranchPage + 1 })}
+              href={buildHref({
+                range,
+                start: startRaw,
+                end: endRaw,
+                branch: selectedBranchId,
+                sp: currentServicePage,
+                bp: currentBranchPage + 1,
+              })}
               aria-disabled={currentBranchPage >= totalBranchPages}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",

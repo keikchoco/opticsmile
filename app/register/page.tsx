@@ -8,6 +8,41 @@ import { Eye, EyeOff } from "lucide-react";
 import { useForm } from "@tanstack/react-form";
 import z from "zod";
 import clsx from "clsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+
+const FALLBACK_TERMS_CONTENT = `OpticSmile Terms and Conditions
+
+By creating an account, you agree to provide accurate information and use the platform responsibly.
+
+1. Eligibility
+You confirm that you are legally allowed to use this service and that all profile and booking details are true and complete.
+
+2. Appointments
+Booking availability depends on branch, provider, and schedule constraints. Late arrivals and repeated no-shows may affect future bookings.
+
+3. Payments
+Some services may require a downpayment. Charges and final treatment costs may vary based on clinical assessment.
+
+4. Communication
+You agree to receive service-related notifications, including booking confirmations, reminders, and updates.
+
+5. Data Handling
+Your personal and medical information may be processed for scheduling, treatment coordination, billing, and compliance.
+
+6. Acceptable Use
+You agree not to submit fraudulent information, misuse the platform, or attempt unauthorized access.
+
+7. Policy Updates
+These terms may be updated. Continued use of the platform means you accept the latest version.`;
 
 export default function RegisterPage() {
   type BranchOption = {
@@ -32,12 +67,16 @@ export default function RegisterPage() {
         /[@$!%*?&]/,
         "Password must contain at least one special character",
       ),
+    agreeTerms: z.literal(true, {
+      error: "You must agree to the Terms and Conditions.",
+    }),
   });
 
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [branchesLoading, setBranchesLoading] = useState(true);
   const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [termsContent, setTermsContent] = useState(FALLBACK_TERMS_CONTENT);
   const [error, setError] = useState("");
   const router = useRouter();
 
@@ -80,7 +119,30 @@ export default function RegisterPage() {
       }
     }
 
+    async function loadTerms() {
+      try {
+        const response = await fetch("/api/settings/terms");
+        const body = (await response.json().catch(() => ({}))) as {
+          content?: string;
+        };
+
+        if (!response.ok) {
+          return;
+        }
+
+        const nextContent = String(body.content ?? "").trim();
+        if (!nextContent || !mounted) {
+          return;
+        }
+
+        setTermsContent(nextContent);
+      } catch {
+        // Keep fallback terms content when fetch fails.
+      }
+    }
+
     void loadBranches();
+    void loadTerms();
 
     return () => {
       mounted = false;
@@ -94,6 +156,7 @@ export default function RegisterPage() {
       phone: "",
       email: "",
       password: "",
+      agreeTerms: false,
     },
     onSubmit: async ({ value }) => {
       setError("");
@@ -438,6 +501,80 @@ export default function RegisterPage() {
                             <Eye size={18} />
                           )}
                         </button>
+                      </div>
+                      {isTouched &&
+                        uniqueErrorMessages.length > 0 &&
+                        uniqueErrorMessages.map((message, index) => (
+                          <p key={index} className="mt-2 text-xs text-red-500">
+                            {message}
+                          </p>
+                        ))}
+                    </div>
+                  );
+                }}
+              </Field>
+
+              <Field name="agreeTerms">
+                {(field) => {
+                  const { errors, isTouched } = field.state.meta;
+                  const uniqueErrorMessages = [
+                    ...new Set(
+                      errors
+                        .map((validationError) => validationError?.message)
+                        .filter((message): message is string =>
+                          Boolean(message),
+                        ),
+                    ),
+                  ];
+
+                  return (
+                    <div>
+                      <div className="flex items-start gap-3 text-xs md:text-sm text-[#4A4A4A]">
+                        <input
+                          id="agreeTerms"
+                          type="checkbox"
+                          checked={field.state.value}
+                          onChange={(e) => field.handleChange(e.target.checked)}
+                          onBlur={field.handleBlur}
+                          className="mt-0.5 h-4 w-4 accent-[#1976D2]"
+                        />
+                        <div className="leading-5">
+                          <label htmlFor="agreeTerms">I agree to the </label>
+                          <Dialog>
+                            <DialogTrigger asChild>
+                              <button
+                                type="button"
+                                className="font-medium text-[#0089ED] underline underline-offset-2 hover:text-[#1976D2]"
+                              >
+                                Terms and Conditions
+                              </button>
+                            </DialogTrigger>
+                            <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden">
+                              <DialogHeader>
+                                <DialogTitle>Terms and Conditions</DialogTitle>
+                                <DialogDescription>
+                                  Please review the terms before creating your account.
+                                </DialogDescription>
+                              </DialogHeader>
+
+                              <div className="mt-4 flex-1 overflow-y-auto rounded border p-4 text-sm text-slate-700">
+                                <pre className="whitespace-pre-wrap font-sans leading-relaxed">{termsContent}</pre>
+                              </div>
+
+                              <DialogFooter className="mt-4">
+                                <DialogClose asChild>
+                                  <button
+                                    type="button"
+                                    className="inline-flex h-10 items-center justify-center rounded-md bg-[#1976D2] px-4 text-sm font-medium text-white transition-colors hover:bg-[#1565c0]"
+                                  >
+                                    Close
+                                  </button>
+                                </DialogClose>
+                              </DialogFooter>
+                            </DialogContent>
+                          </Dialog>
+                          <span className="text-red-500"> *</span>
+                        </div>
                       </div>
                       {isTouched &&
                         uniqueErrorMessages.length > 0 &&

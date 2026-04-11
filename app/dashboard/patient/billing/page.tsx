@@ -2,7 +2,6 @@ import { getSessionOrRedirect } from "@/lib/auth";
 import { payableAppointmentsForPatient, patientBalance, paymentsForPatient } from "@/lib/queries";
 import { PatientBillingManager } from "@/components/dashboard/PatientBillingManager";
 import {
-  finalizeMayaIntentByReference,
   reconcileMayaPaymentForPatient,
   reconcilePendingMayaPaymentsForPatient,
 } from "@/lib/payment-reconciliation";
@@ -42,13 +41,7 @@ export default async function PatientBillingPage({
     try {
       await reconcileMayaPaymentForPatient(session.id, rrnValue);
     } catch {
-      if (rrnValue) {
-        try {
-          await finalizeMayaIntentByReference(session.id, rrnValue);
-        } catch {
-          // Keep billing page available even if provider reconciliation is temporarily unavailable.
-        }
-      }
+      // Keep billing page available even if provider reconciliation is temporarily unavailable.
     }
   }
 

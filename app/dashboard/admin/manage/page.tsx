@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getSessionOrRedirect } from "@/lib/auth";
-import { Building2, Sparkles, Users } from "lucide-react";
+import { Building2, FileText, Sparkles, Users } from "lucide-react";
 
 export default async function AdminManagePage() {
   const session = await getSessionOrRedirect();
@@ -17,7 +17,7 @@ export default async function AdminManagePage() {
         </p>
       </header>
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Link
           href="/dashboard/admin/branches"
           className="group rounded-2xl border border-[#ddefe6] bg-linear-to-br from-[#eefaf5] to-[#f8fffc] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow"
@@ -44,7 +44,7 @@ export default async function AdminManagePage() {
 
         <Link
           href="/dashboard/admin/users"
-          className="group rounded-2xl border border-[#e6e0f8] bg-linear-to-br from-[#f4f1ff] to-[#fbfaff] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow sm:col-span-2 xl:col-span-1"
+          className="group rounded-2xl border border-[#e6e0f8] bg-linear-to-br from-[#f4f1ff] to-[#fbfaff] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow"
         >
           <div className="mb-4 inline-flex rounded-xl bg-[#ece7ff] p-3 text-[#6f48c9]">
             <Users className="h-5 w-5" />
@@ -52,6 +52,18 @@ export default async function AdminManagePage() {
           <h2 className="text-lg font-semibold text-[#3c2f67]">Users</h2>
           <p className="mt-1 text-sm text-[#5f7390]">Review and manage accounts across admin, staff, and clinicians.</p>
           <p className="mt-4 text-sm font-medium text-[#6f48c9] group-hover:underline">Open Users</p>
+        </Link>
+
+        <Link
+          href="/dashboard/admin/manage/terms"
+          className="group rounded-2xl border border-[#f0e2d7] bg-linear-to-br from-[#fff5ee] to-[#fffaf7] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow"
+        >
+          <div className="mb-4 inline-flex rounded-xl bg-[#fceadd] p-3 text-[#c66a2a]">
+            <FileText className="h-5 w-5" />
+          </div>
+          <h2 className="text-lg font-semibold text-[#6e3f19]">Terms and Conditions</h2>
+          <p className="mt-1 text-sm text-[#5f7390]">Edit the registration terms shown to users during sign-up.</p>
+          <p className="mt-4 text-sm font-medium text-[#c66a2a] group-hover:underline">Open Terms Editor</p>
         </Link>
       </section>
 

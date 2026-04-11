@@ -104,6 +104,7 @@ const navByRole: Record<Role, NavItem[]> = {
         { href: "/dashboard/admin/branches", label: "Branches" },
         { href: "/dashboard/admin/services", label: "Services" },
         { href: "/dashboard/admin/users", label: "Users" },
+        { href: "/dashboard/admin/manage/terms", label: "Terms & Conditions" },
       ],
     },
   ],
