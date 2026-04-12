@@ -16,7 +16,7 @@ import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 import AppointmentPaymentsModal from "@/components/dashboard/AppointmentPaymentsModal";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal, Bell } from "lucide-react";
+import { Pencil, Trash2, Plus, HandCoins, CalendarPlus, MoreVertical, MoreHorizontal, Bell, RefreshCw } from "lucide-react";
 
 type BranchRow = { id: string; name: string };
 type DentistRow = { id: string; name: string };
@@ -172,6 +172,7 @@ export default function AdminAppointmentsManager() {
   const [dentists, setDentists] = useState<DentistRow[]>([]);
   const [services, setServices] = useState<ServiceRow[]>([]);
   const [patients, setPatients] = useState<PatientRow[]>([]);
+  const [isRefreshingPatients, setIsRefreshingPatients] = useState(false);
   const [slots, setSlots] = useState<SlotOption[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -278,6 +279,26 @@ export default function AdminAppointmentsManager() {
       setPatients([]);
       setDentists([]);
       setServices([]);
+    }
+  };
+
+  const refreshPatients = async () => {
+    if (!createForm.branchId) {
+      return;
+    }
+
+    setIsRefreshingPatients(true);
+    try {
+      const patientsRes = await fetch(`/api/branches/${createForm.branchId}/patients`);
+      const patientsData = (await patientsRes.json().catch(() => [])) as PatientRow[];
+      const validPatients = Array.isArray(patientsData) ? patientsData.filter((p) => p && p.id && p.name) : [];
+      setPatients(validPatients);
+      toast.success("Patient list refreshed");
+    } catch (err) {
+      console.error("Failed to refresh patients:", err);
+      toast.error("Failed to refresh patient list");
+    } finally {
+      setIsRefreshingPatients(false);
     }
   };
 
@@ -772,7 +793,20 @@ export default function AdminAppointmentsManager() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="text-sm font-medium text-slate-700">Patient *</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-sm font-medium text-slate-700">Patient *</label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refreshPatients()}
+                    disabled={!createForm.branchId || isRefreshingPatients}
+                    className="h-8"
+                  >
+                    <RefreshCw className={`mr-1 h-3.5 w-3.5 ${isRefreshingPatients ? "animate-spin" : ""}`} />
+                    {isRefreshingPatients ? "Refreshing..." : "Refresh"}
+                  </Button>
+                </div>
                 <ComboBox
                   options={createForm.branchId ? patients.map((p) => ({ value: p.id, label: formatPatientOptionLabel(p) })) : []}
                   value={createForm.patientId}

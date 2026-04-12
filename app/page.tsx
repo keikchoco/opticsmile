@@ -70,6 +70,12 @@ export default function HomePage() {
               About
             </a>
             <Link
+              href="/dentists"
+              className="text-gray-600 hover:text-blue-600"
+            >
+              Dentists
+            </Link>
+            <Link
               href="register"
               className="bg-blue-600 text-white px-4 py-2 rounded-lg"
             >

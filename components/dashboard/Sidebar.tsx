@@ -51,6 +51,7 @@ const navByRole: Record<Role, NavItem[]> = {
     { href: "/dashboard/dentist", label: "Dashboard", icon: LayoutDashboard },
     { href: "/dashboard/profile", label: "Profile", icon: Settings },
     { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
+    { href: "/dashboard/dentist/biography", label: "My Biography", icon: Stethoscope },
     {
       href: "/dashboard/dentist/schedule",
       label: "My Schedule",
@@ -66,6 +67,7 @@ const navByRole: Record<Role, NavItem[]> = {
     { href: "/dashboard/staff", label: "Dashboard", icon: LayoutDashboard },
     { href: "/dashboard/profile", label: "Profile", icon: Settings },
     { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
+    { href: "/dashboard/staff/dentists", label: "Dentist Profiles", icon: Stethoscope },
     {
       href: "/dashboard/staff/appointments",
       label: "Appointments",
@@ -82,6 +84,7 @@ const navByRole: Record<Role, NavItem[]> = {
     { href: "/dashboard/admin", label: "Dashboard", icon: LayoutDashboard },
     { href: "/dashboard/profile", label: "Profile", icon: Settings },
     { href: "/dashboard/recently-deleted", label: "Recently Deleted", icon: Trash2 },
+    { href: "/dashboard/admin/dentists", label: "Dentist Profiles", icon: Stethoscope },
     {
       href: "/dashboard/admin/appointments",
       label: "Appointments",
