@@ -324,7 +324,11 @@ export default async function AdminServicesReportPage({
       </div>
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
-        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6" method="get">
+        <form
+          key={`${range}|${startRaw}|${endRaw}|${selectedBranchId}`}
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6"
+          method="get"
+        >
           <div className="space-y-1 lg:col-span-2">
             <label htmlFor="range" className="text-sm font-medium text-[#1d314d]">
               Range

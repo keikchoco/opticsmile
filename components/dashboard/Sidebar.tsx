@@ -97,6 +97,7 @@ const navByRole: Record<Role, NavItem[]> = {
       children: [
         { href: "/dashboard/admin/reports/revenue", label: "Revenue" },
         { href: "/dashboard/admin/reports/services", label: "Services" },
+        { href: "/dashboard/admin/reports/appointments", label: "Appointments" },
       ],
     },
     {

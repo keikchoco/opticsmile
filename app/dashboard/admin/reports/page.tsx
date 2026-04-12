@@ -95,6 +95,16 @@ export default async function AdminReportsPage() {
           <p className="text-lg font-semibold text-[#184b3a]">Services Report</p>
           <p className="mt-1 text-sm text-[#5f7390]">See demand, completion rates, and earnings by service type.</p>
         </Link>
+
+        <Link
+          href="/dashboard/admin/reports/appointments"
+          className="rounded-2xl border border-[#e2e8f4] bg-linear-to-br from-[#f5f8ff] to-[#fbfdff] p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow"
+        >
+          <p className="text-lg font-semibold text-[#1a3d69]">Appointments Report</p>
+          <p className="mt-1 text-sm text-[#5f7390]">
+            View patient appointments with filters for date range, branch, and patient.
+          </p>
+        </Link>
       </div>
     </div>
   );
