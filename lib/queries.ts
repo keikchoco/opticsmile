@@ -365,6 +365,15 @@ const DEFAULT_BRANCH_SCHEDULE: BranchSchedule = {
   closingTime: "17:00",
 };
 
+const DEFAULT_DENTIST_SCHEDULE: BranchSchedule = {
+  closedWeekdays: [],
+  closedDates: [],
+  openDates: [],
+  specificOverrides: [],
+  openingTime: "09:00",
+  closingTime: "17:00",
+};
+
 function parseScheduleTimeToMinutes(value: string) {
   if (!/^\d{2}:\d{2}$/.test(value)) {
     return null;
@@ -392,14 +401,14 @@ function normalizeBranchSchedule(raw: {
   specific_overrides?: unknown;
   opening_time?: unknown;
   closing_time?: unknown;
-} | null | undefined): BranchSchedule {
+} | null | undefined, defaults: BranchSchedule = DEFAULT_BRANCH_SCHEDULE): BranchSchedule {
   const closedWeekdays = Array.isArray(raw?.closed_weekdays)
     ? Array.from(new Set(
         raw.closed_weekdays
           .map((value) => Number(value))
           .filter((value) => Number.isInteger(value) && value >= 0 && value <= 6),
       )).sort((a, b) => a - b)
-    : DEFAULT_BRANCH_SCHEDULE.closedWeekdays;
+    : defaults.closedWeekdays;
 
   const legacyClosedDates = Array.isArray(raw?.closed_dates)
     ? Array.from(new Set(
@@ -407,7 +416,7 @@ function normalizeBranchSchedule(raw: {
           .map((value) => String(value ?? "").trim())
           .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)),
       )).sort()
-    : DEFAULT_BRANCH_SCHEDULE.closedDates;
+    : defaults.closedDates;
 
   const legacyOpenDates = Array.isArray(raw?.open_dates)
     ? Array.from(new Set(
@@ -415,7 +424,7 @@ function normalizeBranchSchedule(raw: {
           .map((value) => String(value ?? "").trim())
           .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value)),
       )).sort()
-    : DEFAULT_BRANCH_SCHEDULE.openDates;
+    : defaults.openDates;
 
   const specificMap = new Map<string, {
     date: string;
@@ -466,16 +475,16 @@ function normalizeBranchSchedule(raw: {
   const closedDates = specificOverrides.filter((item) => item.status === "closed").map((item) => item.date);
   const openDates = specificOverrides.filter((item) => item.status === "open").map((item) => item.date);
 
-  const openingTimeRaw = String(raw?.opening_time ?? DEFAULT_BRANCH_SCHEDULE.openingTime).trim();
-  const closingTimeRaw = String(raw?.closing_time ?? DEFAULT_BRANCH_SCHEDULE.closingTime).trim();
+  const openingTimeRaw = String(raw?.opening_time ?? defaults.openingTime).trim();
+  const closingTimeRaw = String(raw?.closing_time ?? defaults.closingTime).trim();
 
   const openingMinutes = parseScheduleTimeToMinutes(openingTimeRaw);
   const closingMinutes = parseScheduleTimeToMinutes(closingTimeRaw);
 
-  const openingTime = openingMinutes === null ? DEFAULT_BRANCH_SCHEDULE.openingTime : openingTimeRaw;
-  const closingTime = closingMinutes === null ? DEFAULT_BRANCH_SCHEDULE.closingTime : closingTimeRaw;
-  const safeOpeningMinutes = openingMinutes === null ? parseScheduleTimeToMinutes(DEFAULT_BRANCH_SCHEDULE.openingTime) ?? 540 : openingMinutes;
-  const safeClosingMinutes = closingMinutes === null ? parseScheduleTimeToMinutes(DEFAULT_BRANCH_SCHEDULE.closingTime) ?? 1020 : closingMinutes;
+  const openingTime = openingMinutes === null ? defaults.openingTime : openingTimeRaw;
+  const closingTime = closingMinutes === null ? defaults.closingTime : closingTimeRaw;
+  const safeOpeningMinutes = openingMinutes === null ? parseScheduleTimeToMinutes(defaults.openingTime) ?? 540 : openingMinutes;
+  const safeClosingMinutes = closingMinutes === null ? parseScheduleTimeToMinutes(defaults.closingTime) ?? 1020 : closingMinutes;
 
   if (safeClosingMinutes - safeOpeningMinutes < 30) {
     return {
@@ -483,8 +492,8 @@ function normalizeBranchSchedule(raw: {
       closedDates,
       openDates,
       specificOverrides,
-      openingTime: DEFAULT_BRANCH_SCHEDULE.openingTime,
-      closingTime: DEFAULT_BRANCH_SCHEDULE.closingTime,
+      openingTime: defaults.openingTime,
+      closingTime: defaults.closingTime,
     };
   }
 
@@ -496,6 +505,27 @@ function normalizeBranchSchedule(raw: {
     openingTime,
     closingTime,
   };
+}
+
+function normalizeDentistSchedule(raw: {
+  availability_closed_weekdays?: unknown;
+  availability_closed_dates?: unknown;
+  availability_open_dates?: unknown;
+  availability_specific_overrides?: unknown;
+  availability_opening_time?: unknown;
+  availability_closing_time?: unknown;
+} | null | undefined): BranchSchedule {
+  return normalizeBranchSchedule(
+    {
+      closed_weekdays: raw?.availability_closed_weekdays,
+      closed_dates: raw?.availability_closed_dates,
+      open_dates: raw?.availability_open_dates,
+      specific_overrides: raw?.availability_specific_overrides,
+      opening_time: raw?.availability_opening_time,
+      closing_time: raw?.availability_closing_time,
+    },
+    DEFAULT_DENTIST_SCHEDULE,
+  );
 }
 
 function validateBranchScheduleInput(input: BranchSchedule) {
@@ -659,6 +689,57 @@ function isAllowedBookingDate(date: Date, schedule: BranchSchedule) {
   return getDaySchedule(date, schedule).isOpen;
 }
 
+function isWithinBookingWindow(date: Date) {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  if (date.getTime() < todayStart.getTime()) {
+    return false;
+  }
+  if (date.getTime() > bookingWindowEnd().getTime()) {
+    return false;
+  }
+  return true;
+}
+
+function buildConstrainedTimeSlots(date: string, schedules: BranchSchedule[]) {
+  const parsedDate = parseDateOnly(date);
+  if (!parsedDate || !isWithinBookingWindow(parsedDate) || schedules.length === 0) {
+    return [];
+  }
+
+  let latestOpening = 0;
+  let earliestClosing = 24 * 60;
+
+  for (const schedule of schedules) {
+    const daySchedule = getDaySchedule(parsedDate, schedule);
+    if (!daySchedule.isOpen) {
+      return [];
+    }
+
+    const openingMinutes = parseScheduleTimeToMinutes(daySchedule.openingTime);
+    const closingMinutes = parseScheduleTimeToMinutes(daySchedule.closingTime);
+    if (openingMinutes === null || closingMinutes === null) {
+      return [];
+    }
+
+    latestOpening = Math.max(latestOpening, openingMinutes);
+    earliestClosing = Math.min(earliestClosing, closingMinutes);
+  }
+
+  if (earliestClosing - latestOpening < 30) {
+    return [];
+  }
+
+  const slots: string[] = [];
+  for (let minuteOffset = latestOpening; minuteOffset < earliestClosing; minuteOffset += 30) {
+    const hourString = String(Math.floor(minuteOffset / 60)).padStart(2, "0");
+    const minuteString = String(minuteOffset % 60).padStart(2, "0");
+    slots.push(`${date}T${hourString}:${minuteString}`);
+  }
+
+  return slots;
+}
+
 function buildClinicTimeSlots(date: string, schedule: BranchSchedule) {
   const parsedDate = parseDateOnly(date);
   if (!parsedDate) {
@@ -737,6 +818,57 @@ function shiftToNextAllowedBookingDay(slot: string, schedule: BranchSchedule) {
   }
 
   return null;
+}
+
+function shiftToNextAllowedBookingDayForSchedules(slot: string, schedules: BranchSchedule[]) {
+  const date = new Date(slot);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  for (let attempts = 0; attempts < 31; attempts += 1) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    const hour = String(date.getHours()).padStart(2, "0");
+    const minute = String(date.getMinutes()).padStart(2, "0");
+    const candidate = `${year}-${month}-${day}T${hour}:${minute}`;
+
+    const dateOnly = candidate.slice(0, 10);
+    const availableSlots = buildConstrainedTimeSlots(dateOnly, schedules);
+    if (availableSlots.includes(candidate)) {
+      return candidate;
+    }
+
+    date.setDate(date.getDate() + 1);
+  }
+
+  return null;
+}
+
+async function getDentistScheduleByObjectId(db: Awaited<ReturnType<typeof getDb>>, dentistId: ObjectId): Promise<BranchSchedule> {
+  const dentist = await db.collection("users").findOne(
+    { _id: dentistId, role: "dentist", deleted_at: { $exists: false } },
+    {
+      projection: {
+        availability_closed_weekdays: 1,
+        availability_closed_dates: 1,
+        availability_open_dates: 1,
+        availability_specific_overrides: 1,
+        availability_opening_time: 1,
+        availability_closing_time: 1,
+      },
+    },
+  );
+
+  return normalizeDentistSchedule((dentist as {
+    availability_closed_weekdays?: unknown;
+    availability_closed_dates?: unknown;
+    availability_open_dates?: unknown;
+    availability_specific_overrides?: unknown;
+    availability_opening_time?: unknown;
+    availability_closing_time?: unknown;
+  } | null) ?? null);
 }
 
 function expandOccupiedSlots(startSlot: string, durationMinutes: number) {
@@ -999,6 +1131,134 @@ export async function updateBranchSchedule(
   );
 
   return result.matchedCount > 0;
+}
+
+export async function updateDentistAvailability(
+  dentistId: string,
+  input: {
+    closedWeekdays: number[];
+    closedDates: string[];
+    openDates: string[];
+    specificOverrides: Array<{
+      date: string;
+      status: "open" | "closed";
+      openingTime: string | null;
+      closingTime: string | null;
+    }>;
+    openingTime: string;
+    closingTime: string;
+  },
+) {
+  const db = await getDb();
+  const dentistObjectId = asObjectId(dentistId);
+  if (!dentistObjectId) {
+    throw new Error("Invalid dentist ID.");
+  }
+
+  const normalized = normalizeBranchSchedule(
+    {
+      closed_weekdays: input.closedWeekdays,
+      closed_dates: input.closedDates,
+      open_dates: input.openDates,
+      specific_overrides: input.specificOverrides.map((override) => ({
+        date: override.date,
+        status: override.status,
+        opening_time: override.openingTime,
+        closing_time: override.closingTime,
+      })),
+      opening_time: input.openingTime,
+      closing_time: input.closingTime,
+    },
+    DEFAULT_DENTIST_SCHEDULE,
+  );
+
+  validateBranchScheduleInput(normalized);
+
+  const result = await db.collection("users").updateOne(
+    { _id: dentistObjectId, role: "dentist", deleted_at: { $exists: false } },
+    {
+      $set: {
+        availability_closed_weekdays: normalized.closedWeekdays,
+        availability_closed_dates: normalized.closedDates,
+        availability_open_dates: normalized.openDates,
+        availability_specific_overrides: normalized.specificOverrides.map((override) => ({
+          date: override.date,
+          status: override.status,
+          opening_time: override.openingTime,
+          closing_time: override.closingTime,
+        })),
+        availability_opening_time: normalized.openingTime,
+        availability_closing_time: normalized.closingTime,
+      },
+    },
+  );
+
+  return result.matchedCount > 0;
+}
+
+export async function dentistAvailabilityRows(input?: { branchId?: string | null; dentistId?: string | null }) {
+  const db = await getDb();
+  const branchObjectId = asObjectId(input?.branchId ?? null);
+  const dentistObjectId = asObjectId(input?.dentistId ?? null);
+  if (input?.branchId && !branchObjectId) {
+    return [];
+  }
+  if (input?.dentistId && !dentistObjectId) {
+    return [];
+  }
+
+  const filter: {
+    role: "dentist";
+    deleted_at: { $exists: false };
+    branch_id?: { $in: Array<ObjectId | string> };
+    _id?: ObjectId;
+  } = {
+    role: "dentist",
+    deleted_at: { $exists: false },
+  };
+
+  if (branchObjectId) {
+    filter.branch_id = { $in: [branchObjectId, String(input?.branchId ?? "")] };
+  }
+  if (dentistObjectId) {
+    filter._id = dentistObjectId;
+  }
+
+  const rows = await db.collection("users").aggregate([
+    { $match: filter },
+    { $lookup: { from: "branches", localField: "branch_id", foreignField: "_id", as: "branch_doc" } },
+    { $unwind: { path: "$branch_doc", preserveNullAndEmptyArrays: true } },
+    { $sort: { name: 1 } },
+  ]).toArray();
+
+  return rows.map((row) => {
+    const dentist = row as {
+      _id: ObjectId;
+      name?: string;
+      branch_id?: ObjectId;
+      branch_doc?: { name?: string };
+      availability_closed_weekdays?: unknown;
+      availability_closed_dates?: unknown;
+      availability_open_dates?: unknown;
+      availability_specific_overrides?: unknown;
+      availability_opening_time?: unknown;
+      availability_closing_time?: unknown;
+    };
+    const schedule = normalizeDentistSchedule(dentist);
+
+    return {
+      id: dentist._id.toHexString(),
+      name: String(dentist.name ?? ""),
+      branchId: objectIdOrNull(dentist.branch_id),
+      branchName: String(dentist.branch_doc?.name ?? ""),
+      closedWeekdays: schedule.closedWeekdays,
+      closedDates: schedule.closedDates,
+      openDates: schedule.openDates,
+      specificOverrides: schedule.specificOverrides,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
+    };
+  });
 }
 
 export async function deleteBranch(branchId: string, deletedBy?: string) {
@@ -1618,6 +1878,7 @@ export async function createAppointment(input: {
   await forfeitExpiredUnpaidAppointmentHolds();
 
   const branchSchedule = await getBranchScheduleByObjectId(db, branchId);
+  const dentistSchedule = await getDentistScheduleByObjectId(db, dentistId);
 
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.date)) {
     throw new Error("Invalid appointment date format.");
@@ -1654,13 +1915,9 @@ export async function createAppointment(input: {
       throw new Error("Invalid appointment date.");
     }
 
-    if (!isAllowedBookingDate(parsedSlotDate, branchSchedule)) {
-      throw new Error("Selected date is outside clinic operating days or booking window.");
-    }
-
-    const allowedSlots = buildClinicTimeSlots(slotDate, branchSchedule);
+    const allowedSlots = buildConstrainedTimeSlots(slotDate, [branchSchedule, dentistSchedule]);
     if (!allowedSlots.includes(date)) {
-      throw new Error("Selected time is outside clinic operating hours.");
+      throw new Error("Selected time is outside clinic or dentist availability.");
     }
 
     if (new Date(date).getTime() <= Date.now()) {
@@ -1683,7 +1940,7 @@ export async function createAppointment(input: {
 
     const startSlotsForAppointment = expandOccupiedSlots(date, serviceDurationMinutes);
     if (!startSlotsForAppointment.every((slot) => allowedSlots.includes(slot))) {
-      throw new Error("Selected time range is outside clinic operating hours.");
+      throw new Error("Selected time range is outside clinic or dentist availability.");
     }
 
     const dayAppointments = await db
@@ -1825,9 +2082,9 @@ export async function createAppointment(input: {
         throw new Error("Invalid appointment date format.");
       }
 
-      const scheduledDate = shiftToNextAllowedBookingDay(baseScheduledDate, branchSchedule);
+      const scheduledDate = shiftToNextAllowedBookingDayForSchedules(baseScheduledDate, [branchSchedule, dentistSchedule]);
       if (!scheduledDate) {
-        throw new Error("Unable to schedule package sessions within clinic booking days.");
+        throw new Error("Unable to schedule package sessions within available clinic and dentist schedule.");
       }
 
       const id = await createSingle(item.serviceId, scheduledDate, {
@@ -1890,6 +2147,7 @@ export async function availableSlotsForDentistByDate(input: {
   }
 
   const branchSchedule = await getBranchScheduleByObjectId(db, branchId);
+  const dentistSchedule = await getDentistScheduleByObjectId(db, dentistId);
 
   const serviceDoc = await db.collection("services").findOne(
     { _id: serviceId, branch_id: branchId, enabled: { $ne: false } },
@@ -1905,7 +2163,7 @@ export async function availableSlotsForDentistByDate(input: {
     return [];
   }
 
-  const allSlots = buildClinicTimeSlots(input.date, branchSchedule);
+  const allSlots = buildConstrainedTimeSlots(input.date, [branchSchedule, dentistSchedule]);
   const allSlotsSet = new Set(allSlots);
   const bookedRows = await db
     .collection("appointments")
@@ -2001,6 +2259,7 @@ export async function appointmentsForPatient(patientId: string) {
       _id: ObjectId;
       appointment_date?: string;
       status?: AppointmentStatus;
+      dentist_note?: string;
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
       branch_id?: ObjectId;
@@ -2071,6 +2330,7 @@ export async function appointmentsForPatient(patientId: string) {
       dentist_id: objectIdOrNull(appointment.dentist_id),
       branch_id: objectIdOrNull(appointment.branch_id),
       service_id: objectIdOrNull(appointment.service_id),
+      dentist_note: String(appointment.dentist_note ?? ""),
       dentist: appointment.dentist_user?.name ?? null,
       branch: appointment.branch_doc?.name ?? null,
       service_name: appointment.service_doc?.[0]?.name ?? null,

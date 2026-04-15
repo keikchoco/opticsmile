@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarPlus } from "lucide-react";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Appointment = {
   id: string;
@@ -16,13 +17,47 @@ type Appointment = {
   branch: string | null;
 };
 
-type ScheduleFilter = "all" | "today" | "upcoming" | "completed" | "cancelled";
+type DateFilter = "all" | "today" | "upcoming" | "past";
+type StatusFilter = "all" | "pending" | "confirmed" | "completed" | "cancelled";
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function statusClass(status: string) {
+  const normalized = status.toLowerCase();
+  if (normalized === "confirmed") return "bg-emerald-100 text-emerald-700";
+  if (normalized === "completed") return "bg-blue-100 text-blue-700";
+  if (normalized === "cancelled") return "bg-rose-100 text-rose-700";
+  return "bg-amber-100 text-amber-700";
+}
 
 export default function DentistScheduleManager({ initialRows }: { initialRows: Appointment[] }) {
   const [rows, setRows] = useState(initialRows);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [extendAppointment, setExtendAppointment] = useState<Appointment | null>(null);
-  const [activeFilter, setActiveFilter] = useState<ScheduleFilter>("all");
+  const [query, setQuery] = useState("");
+  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const router = useRouter();
 
   const sortedRows = useMemo(
@@ -30,34 +65,58 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
     [rows],
   );
 
-  const filteredRows = useMemo(() => {
+  const todayRows = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
     return sortedRows.filter((row) => {
       const appointmentDate = new Date(row.appointment_date);
-      const status = row.status.toLowerCase();
-
-      if (activeFilter === "today") {
-        return appointmentDate >= startOfToday && appointmentDate <= endOfToday;
-      }
-
-      if (activeFilter === "upcoming") {
-        return appointmentDate > now && (status === "pending" || status === "confirmed");
-      }
-
-      if (activeFilter === "completed") {
-        return status === "completed";
-      }
-
-      if (activeFilter === "cancelled") {
-        return status === "cancelled";
-      }
-
-      return true;
+      return appointmentDate >= startOfToday && appointmentDate <= endOfToday;
     });
-  }, [sortedRows, activeFilter]);
+  }, [sortedRows]);
+
+  const filteredRows = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const normalizedQuery = query.trim().toLowerCase();
+
+    return sortedRows.filter((row) => {
+      const appointmentDate = new Date(row.appointment_date);
+      const status = row.status.toLowerCase() as StatusFilter;
+
+      if (dateFilter === "today" && !(appointmentDate >= startOfToday && appointmentDate <= endOfToday)) {
+        return false;
+      }
+
+      if (dateFilter === "upcoming" && appointmentDate <= now) {
+        return false;
+      }
+
+      if (dateFilter === "past" && appointmentDate >= startOfToday) {
+        return false;
+      }
+
+      if (statusFilter !== "all" && status !== statusFilter) {
+        return false;
+      }
+
+      if (!normalizedQuery) {
+        return true;
+      }
+
+      const searchable = [
+        String(row.patient ?? ""),
+        row.status,
+        formatDateTime(row.appointment_date),
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return searchable.includes(normalizedQuery);
+    });
+  }, [sortedRows, query, dateFilter, statusFilter]);
 
   async function updateStatus(id: string, status: string) {
     setBusyId(id);
@@ -76,76 +135,148 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <header>
         <h1 className="text-3xl font-semibold text-[#152a49] sm:text-4xl">My Schedule</h1>
         <p className="mt-2 text-sm text-[#6f84a0] sm:text-base">Appointments assigned specifically to your account.</p>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        {([
-          { key: "all", label: "All" },
-          { key: "today", label: "Today" },
-          { key: "upcoming", label: "Upcoming" },
-          { key: "completed", label: "Completed" },
-          { key: "cancelled", label: "Cancelled" },
-        ] as Array<{ key: ScheduleFilter; label: string }>).map((option) => (
-          <button
-            key={option.key}
-            type="button"
-            onClick={() => setActiveFilter(option.key)}
-            className={[
-              "rounded-lg px-3 py-1.5 text-sm transition",
-              activeFilter === option.key
-                ? "bg-[#e8f1ff] font-medium text-[#1a73e8]"
-                : "text-slate-600 hover:bg-slate-100",
-            ].join(" ")}
-          >
-            {option.label}
-          </button>
-        ))}
-        <p className="ml-auto text-xs text-slate-500">
-          Showing {filteredRows.length} of {rows.length}
-        </p>
-      </div>
-
-      {filteredRows.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500 shadow-sm">
-          {rows.length === 0 ? "No appointments assigned yet." : "No appointments for this filter."}
+      <section className="rounded-2xl border border-[#dbe8f8] bg-white p-4 shadow-sm">
+        <div className="grid gap-3 lg:grid-cols-[2fr_1fr_1fr_auto]">
+          <label className="grid gap-1 text-sm text-slate-700">
+            <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5a7ba2]">Search</span>
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search patient, status, date"
+              className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+            />
+          </label>
+          <label className="grid gap-1 text-sm text-slate-700">
+            <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5a7ba2]">Date</span>
+            <select
+              value={dateFilter}
+              onChange={(event) => setDateFilter(event.target.value as DateFilter)}
+              className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+            >
+              <option value="all">All</option>
+              <option value="today">Today</option>
+              <option value="upcoming">Upcoming</option>
+              <option value="past">Past</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm text-slate-700">
+            <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[#5a7ba2]">Status</span>
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+              className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm"
+            >
+              <option value="all">All</option>
+              <option value="pending">Pending</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setDateFilter("all");
+                setStatusFilter("all");
+              }}
+              className="h-10 rounded-md border border-slate-200 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Reset
+            </button>
+          </div>
         </div>
-      ) : null}
+        <p className="mt-3 text-sm text-slate-500">Showing {filteredRows.length} of {rows.length} appointments.</p>
+      </section>
 
-      <div className="space-y-3">
-        {filteredRows.map((row) => (
-          <article key={row.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <p className="font-medium text-slate-900">{row.patient ?? "Unknown patient"}</p>
-            <p className="mt-1 text-sm text-slate-500">{new Date(row.appointment_date).toLocaleString()}</p>
-            <p className="mt-1 text-sm text-slate-500">Branch: {row.branch ?? "N/A"}</p>
-            <p className="mt-2 text-sm">Status: <span className="capitalize">{row.status}</span></p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 rounded border border-indigo-300 px-3 py-1 text-sm text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-                onClick={() => setExtendAppointment(row)}
-                disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
-              >
-                <CalendarPlus className="h-4 w-4" />
-                Request Follow-up
-              </button>
-              {["confirmed", "completed", "cancelled"].map((status) => (
-                <button
-                  key={status}
-                  className="rounded border px-3 py-1 text-sm capitalize hover:bg-slate-100 disabled:opacity-50"
-                  onClick={() => updateStatus(row.id, status)}
-                  disabled={busyId === row.id || row.status === status}
-                >
-                  {status}
-                </button>
-              ))}
-            </div>
-          </article>
-        ))}
-      </div>
+      <section className="rounded-2xl border border-[#dbe8f8] bg-white p-5 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold text-[#123e70]">Today&apos;s Appointments</h2>
+          <span className="rounded-full bg-[#eff5ff] px-3 py-1 text-xs font-semibold text-[#1a73e8]">
+            {todayRows.length} today
+          </span>
+        </div>
+
+        {todayRows.length === 0 ? (
+          <p className="text-sm text-slate-500">No appointments for today.</p>
+        ) : (
+          <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+            {todayRows.map((row) => (
+              <div key={`today-${row.id}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="font-medium text-slate-900">{row.patient ?? "Unknown patient"}</p>
+                <p className="mt-1 text-sm text-slate-600">{formatTime(row.appointment_date)}</p>
+                <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(row.status)}`}>
+                  {row.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-[#dbe8f8] bg-white shadow-sm">
+        {filteredRows.length === 0 ? (
+          <div className="p-5 text-sm text-slate-500">
+            {rows.length === 0 ? "No appointments assigned yet." : "No appointments match the selected filters."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-slate-50">
+                  <TableHead>Patient</TableHead>
+                  <TableHead>Date & Time</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredRows.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="font-medium text-slate-900">{row.patient ?? "Unknown patient"}</TableCell>
+                    <TableCell>{formatDateTime(row.appointment_date)}</TableCell>
+                    <TableCell>
+                      <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(row.status)}`}>
+                        {row.status}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 rounded border border-indigo-300 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                          onClick={() => setExtendAppointment(row)}
+                          disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                          Follow-up
+                        </button>
+                        {["confirmed", "completed", "cancelled"].map((status) => (
+                          <button
+                            key={status}
+                            className="rounded border px-2.5 py-1 text-xs font-medium capitalize hover:bg-slate-100 disabled:opacity-50"
+                            onClick={() => updateStatus(row.id, status)}
+                            disabled={busyId === row.id || row.status === status}
+                          >
+                            {status}
+                          </button>
+                        ))}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </section>
 
       <ExtendAppointmentDialog
         open={Boolean(extendAppointment)}

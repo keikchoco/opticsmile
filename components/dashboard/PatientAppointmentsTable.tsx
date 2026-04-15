@@ -20,6 +20,7 @@ type AppointmentRow = {
   id: string;
   appointment_date: string;
   status: string;
+  dentist_note?: string;
   forfeited_reason?: string;
   booking_hold_expires_at?: string;
   payment_status: "unpaid" | "partial" | "paid";
@@ -97,6 +98,7 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cancelRow, setCancelRow] = useState<AppointmentRow | null>(null);
   const [moveRow, setMoveRow] = useState<AppointmentRow | null>(null);
+  const [noteRow, setNoteRow] = useState<AppointmentRow | null>(null);
   const [moveDate, setMoveDate] = useState(getTodayIso());
   const [slots, setSlots] = useState<SlotOption[]>([]);
   const [selectedSlot, setSelectedSlot] = useState("");
@@ -239,6 +241,8 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
             const canManage = unpaidAndOpenSet.has(appointment.id);
             const isForfeitedByTimeout =
               appointment.status === "cancelled" && appointment.forfeited_reason === "downpayment_timeout";
+            const hasDentistNote = String(appointment.dentist_note ?? "").trim().length > 0;
+            const hasAnyAction = hasDentistNote || canManage;
 
             return (
               <TableRow key={appointment.id}>
@@ -316,39 +320,74 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
                   )}
                 </TableCell>
                 <TableCell className="text-center">
-                  {canManage ? (
-                    <div className="flex items-center justify-center gap-2">
+                  <div className="flex items-center justify-center gap-2">
+                    {hasDentistNote ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setMoveRow(appointment);
-                          setMoveDate(getTodayIso());
-                          setSlots([]);
-                          setSelectedSlot("");
-                        }}
-                        className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        disabled={busyId === appointment.id || !appointment.dentist_id || !appointment.branch_id || !appointment.service_id}
+                        onClick={() => setNoteRow(appointment)}
+                        className="rounded-md border border-[#1a73e8]/30 px-2.5 py-1 text-xs font-medium text-[#1a73e8] hover:bg-blue-50"
                       >
-                        Move
+                        Note
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setCancelRow(appointment)}
-                        className="rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
-                        disabled={busyId === appointment.id}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="text-xs text-slate-400">Unavailable</span>
-                  )}
+                    ) : null}
+                    {canManage ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoveRow(appointment);
+                            setMoveDate(getTodayIso());
+                            setSlots([]);
+                            setSelectedSlot("");
+                          }}
+                          className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          disabled={busyId === appointment.id || !appointment.dentist_id || !appointment.branch_id || !appointment.service_id}
+                        >
+                          Move
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelRow(appointment)}
+                          className="rounded-md border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                          disabled={busyId === appointment.id}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : null}
+                    {!hasAnyAction ? <span className="text-xs text-slate-400">No actions</span> : null}
+                  </div>
                 </TableCell>
               </TableRow>
             );
           })}
         </TableBody>
       </Table>
+
+      <Dialog open={Boolean(noteRow)} onOpenChange={(open) => !open && setNoteRow(null)}>
+        <DialogContent className="flex max-h-[90vh] max-w-lg flex-col gap-2">
+          <DialogHeader>
+            <DialogTitle>Dentist Note</DialogTitle>
+            <DialogDescription>
+              {noteRow ? `Appointment on ${formatDate(noteRow.appointment_date)}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+              <p className="whitespace-pre-wrap wrap-break-word">
+                {noteRow ? String(noteRow.dentist_note ?? "").trim() || "No note from dentist yet." : ""}
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setNoteRow(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(moveRow)} onOpenChange={(open) => !open && setMoveRow(null)}>
         <DialogContent className="max-w-xl">
