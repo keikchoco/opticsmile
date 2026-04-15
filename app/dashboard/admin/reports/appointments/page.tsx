@@ -1,5 +1,6 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { BarChart, LineChart } from "@/components/dashboard/ReportCharts";
 import { ObjectId } from "mongodb";
 import Link from "next/link";
 import AppointmentsReportFilters from "./AppointmentsReportFilters";
@@ -153,6 +154,18 @@ function formatDateTime(date: Date) {
   }).format(date);
 }
 
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function dateLabel(dateIso: string) {
+  const date = new Date(`${dateIso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) {
+    return dateIso;
+  }
+  return date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
 export default async function AdminAppointmentsReportPage({
   searchParams,
 }: {
@@ -292,6 +305,40 @@ export default async function AdminAppointmentsReportPage({
   const currentPage = Math.min(page, totalPages);
   const pagedRows = filteredAppointments.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
+  const totalAppointments = filteredAppointments.length;
+  const uniquePatients = new Set(filteredAppointments.map((item) => normalizePatientName(item.patientName))).size;
+  const uniqueServices = new Set(filteredAppointments.map((item) => item.serviceName.trim().toLowerCase())).size;
+
+  const byDateMap = new Map<string, number>();
+  for (const item of filteredAppointments) {
+    const key = dateKey(item.appointmentDate);
+    byDateMap.set(key, (byDateMap.get(key) ?? 0) + 1);
+  }
+  const appointmentsTrendData = Array.from(byDateMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-14)
+    .map(([key, value]) => ({ label: dateLabel(key), value, valueLabel: `${value}` }));
+
+  const byServiceMap = new Map<string, number>();
+  for (const item of filteredAppointments) {
+    const key = item.serviceName.trim() || "Unassigned";
+    byServiceMap.set(key, (byServiceMap.get(key) ?? 0) + 1);
+  }
+  const topServicesData = Array.from(byServiceMap.entries())
+    .map(([label, value]) => ({ label, value, valueLabel: `${value}` }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 8);
+
+  const byPatientMap = new Map<string, number>();
+  for (const item of filteredAppointments) {
+    const key = item.patientName.trim() || "Unknown patient";
+    byPatientMap.set(key, (byPatientMap.get(key) ?? 0) + 1);
+  }
+  const topPatientsData = Array.from(byPatientMap.entries())
+    .map(([label, value]) => ({ label, value, valueLabel: `${value}` }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 8);
+
   return (
     <div className="space-y-6">
       <div>
@@ -310,6 +357,47 @@ export default async function AdminAppointmentsReportPage({
         branchOptions={branchOptions}
         patientOptions={patientOptions}
       />
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#8aa0bc]">Appointments</p>
+          <p className="mt-2 text-2xl font-semibold text-[#0f2544]">{totalAppointments}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#8aa0bc]">Patients</p>
+          <p className="mt-2 text-2xl font-semibold text-[#0f2544]">{uniquePatients}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#8aa0bc]">Services</p>
+          <p className="mt-2 text-2xl font-semibold text-[#0f2544]">{uniqueServices}</p>
+        </article>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Appointment Trend</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Daily appointment volume for the selected range (up to 14 points).</p>
+          <div className="mt-4">
+            <LineChart data={appointmentsTrendData} emptyLabel="No appointment trend data available." />
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Top Services</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Most booked services within the applied filters.</p>
+          <div className="mt-4">
+            <BarChart data={topServicesData} emptyLabel="No service distribution data available." />
+          </div>
+        </section>
+      </div>
+
+      <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+        <h2 className="text-xl font-semibold text-[#152a49]">Most Active Patients</h2>
+        <p className="mt-1 text-sm text-[#6f84a0]">Patients with the highest number of appointments in this view.</p>
+        <div className="mt-4">
+          <BarChart data={topPatientsData} emptyLabel="No patient distribution data available." />
+        </div>
+      </section>
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-xl font-semibold text-[#152a49]">Appointment Records</h2>

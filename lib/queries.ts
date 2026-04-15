@@ -1198,8 +1198,10 @@ export async function updateDentistAvailability(
 
 export async function dentistAvailabilityRows(input?: { branchId?: string | null; dentistId?: string | null }) {
   const db = await getDb();
-  const branchObjectId = asObjectId(input?.branchId ?? null);
-  const dentistObjectId = asObjectId(input?.dentistId ?? null);
+  const branchIdRaw = String(input?.branchId ?? "").trim();
+  const dentistIdRaw = String(input?.dentistId ?? "").trim();
+  const branchObjectId = branchIdRaw ? asObjectId(branchIdRaw) : null;
+  const dentistObjectId = dentistIdRaw ? asObjectId(dentistIdRaw) : null;
   if (input?.branchId && !branchObjectId) {
     return [];
   }
