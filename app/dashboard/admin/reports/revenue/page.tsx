@@ -1,6 +1,7 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import RevenueRecentPaymentsTable from "@/components/dashboard/RevenueRecentPaymentsTable";
+import { BarChart, LineChart } from "@/components/dashboard/ReportCharts";
 import { ObjectId } from "mongodb";
 import Link from "next/link";
 
@@ -61,6 +62,19 @@ function toDate(value: unknown, fallbackId: string) {
 
 function monthKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string) {
+  const [yearRaw, monthRaw] = key.split("-");
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) {
+    return key;
+  }
+  return new Date(year, month - 1, 1).toLocaleDateString([], {
+    month: "short",
+    year: "2-digit",
+  });
 }
 
 function single(value: string | string[] | undefined) {
@@ -331,9 +345,27 @@ export default async function AdminRevenueReportPage({
   }
 
   const monthlyRows = Array.from(monthlyMap.entries())
-    .sort((a, b) => b[0].localeCompare(a[0]))
+    .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(0, 6)
-    .map(([key, total]) => ({ key, total }));
+    .map(([key, total]) => ({ key, label: monthLabel(key), total }));
+  const maxMonthlyTotal = Math.max(...monthlyRows.map((row) => row.total), 1);
+
+  const statusMix = [
+    { key: "paid", label: "Paid", count: paidItems.length, color: "bg-emerald-500" },
+    { key: "pending", label: "Pending", count: pendingItems.length, color: "bg-amber-500" },
+  ];
+  const totalStatusEntries = statusMix.reduce((sum, row) => sum + row.count, 0);
+
+  const providerMap = new Map<string, number>();
+  for (const payment of payments) {
+    const key = String(payment.provider ?? "unknown").toLowerCase();
+    providerMap.set(key, (providerMap.get(key) ?? 0) + payment.amount);
+  }
+  const providerRows = Array.from(providerMap.entries())
+    .map(([provider, total]) => ({ provider, total }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 5);
+  const maxProviderTotal = Math.max(...providerRows.map((row) => row.total), 1);
 
   const pageSize = 10;
   const totalPages = Math.max(1, Math.ceil(payments.length / pageSize));
@@ -442,6 +474,53 @@ export default async function AdminRevenueReportPage({
         </article>
       </div>
 
+      <div className="grid gap-4 xl:grid-cols-2">
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Revenue Trend Graph</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Monthly totals from the selected range.</p>
+          <div className="mt-4">
+            <LineChart
+              data={monthlyRows.map((row) => ({
+                label: row.label,
+                value: row.total,
+                valueLabel: formatCurrency(row.total),
+              }))}
+              emptyLabel="No payment data found."
+            />
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Payment Composition</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Status mix and payment channel contribution.</p>
+
+          <div className="mt-4">
+            <BarChart
+              data={statusMix.map((row) => {
+                const width = totalStatusEntries > 0 ? Math.round((row.count / totalStatusEntries) * 100) : 0;
+                return {
+                  label: row.label,
+                  value: row.count,
+                  valueLabel: `${row.count}${totalStatusEntries > 0 ? ` (${width}%)` : ""}`,
+                };
+              })}
+            />
+          </div>
+
+          <div className="mt-5 space-y-3 border-t border-[#edf2fa] pt-4">
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-[#7d93ae]">By Provider</h3>
+            <BarChart
+              data={providerRows.map((row) => ({
+                label: row.provider,
+                value: row.total,
+                valueLabel: formatCurrency(row.total),
+              }))}
+              emptyLabel="No provider distribution found."
+            />
+          </div>
+        </section>
+      </div>
+
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-xl font-semibold text-[#152a49]">Monthly Revenue (Last 6 Months)</h2>
         <div className="space-y-3">
@@ -453,7 +532,7 @@ export default async function AdminRevenueReportPage({
                 key={row.key}
                 className="flex items-center justify-between rounded-xl border border-[#edf2fa] bg-[#fbfdff] px-4 py-3"
               >
-                <p className="font-medium text-[#1d314d]">{row.key}</p>
+                <p className="font-medium text-[#1d314d]">{row.label}</p>
                 <p className="font-semibold text-[#0f2544]">{formatCurrency(row.total)}</p>
               </div>
             ))

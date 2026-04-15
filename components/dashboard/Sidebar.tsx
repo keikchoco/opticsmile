@@ -61,6 +61,11 @@ const navByRole: Record<Role, NavItem[]> = {
       label: "Patients",
       icon: Users,
     },
+    {
+      href: "/dashboard/dentist/availability",
+      label: "Availability",
+      icon: Calendar,
+    },
   ],
   staff: [
     { href: "/dashboard/staff", label: "Dashboard", icon: LayoutDashboard },
@@ -77,6 +82,11 @@ const navByRole: Record<Role, NavItem[]> = {
       label: "Revenue",
       icon: FileBarChart2,
     },
+    {
+      href: "/dashboard/staff/availability",
+      label: "Dentist Availability",
+      icon: Calendar,
+    },
   ],
   admin: [
     { href: "/dashboard/admin", label: "Dashboard", icon: LayoutDashboard },
@@ -85,6 +95,11 @@ const navByRole: Record<Role, NavItem[]> = {
     {
       href: "/dashboard/admin/appointments",
       label: "Appointments",
+      icon: Calendar,
+    },
+    {
+      href: "/dashboard/admin/availability",
+      label: "Dentist Availability",
       icon: Calendar,
     },
     {

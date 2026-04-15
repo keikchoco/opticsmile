@@ -1,5 +1,6 @@
 import { getSessionOrRedirect } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { BarChart } from "@/components/dashboard/ReportCharts";
 import Link from "next/link";
 
 type SearchParams = {
@@ -266,6 +267,12 @@ export default async function AdminServicesReportPage({
   const totalAppointments = services.reduce((sum, row) => sum + row.appointments, 0);
   const totalCollected = services.reduce((sum, row) => sum + row.collected, 0);
   const topService = services[0]?.service ?? "N/A";
+  const maxServiceAppointments = Math.max(...services.map((row) => row.appointments), 1);
+  const maxServiceCollected = Math.max(...services.map((row) => row.collected), 1);
+  const maxBranchAppointments = Math.max(...branches.map((row) => row.appointments), 1);
+
+  const topServicesForGraph = services.slice(0, 8);
+  const topBranchesForGraph = branches.slice(0, 8);
 
   const servicePageSize = 8;
   const branchPageSize = 6;
@@ -375,6 +382,53 @@ export default async function AdminServicesReportPage({
           <p className="mt-2 text-2xl font-semibold text-[#0f2544]">{topService}</p>
         </article>
       </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Service Demand Graph</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Top services by appointment count.</p>
+          <div className="mt-4">
+            <BarChart
+              data={topServicesForGraph.map((row) => ({
+                label: row.service,
+                value: row.appointments,
+                valueLabel: `${row.appointments} appts`,
+              }))}
+              emptyLabel="No service usage data found."
+            />
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-[#152a49]">Service Revenue Graph</h2>
+          <p className="mt-1 text-sm text-[#6f84a0]">Collected revenue by top services.</p>
+          <div className="mt-4">
+            <BarChart
+              data={topServicesForGraph.map((row) => ({
+                label: row.service,
+                value: row.collected,
+                valueLabel: formatCurrency(row.collected),
+              }))}
+              emptyLabel="No collected revenue data found."
+            />
+          </div>
+        </section>
+      </div>
+
+      <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
+        <h2 className="text-xl font-semibold text-[#152a49]">Branch Distribution Graph</h2>
+        <p className="mt-1 text-sm text-[#6f84a0]">Appointment contribution across branches.</p>
+        <div className="mt-4">
+          <BarChart
+            data={topBranchesForGraph.map((row) => ({
+              label: row.branch,
+              value: row.appointments,
+              valueLabel: `${row.appointments} appts`,
+            }))}
+            emptyLabel="No branch activity found."
+          />
+        </div>
+      </section>
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
         <h2 className="mb-4 text-xl font-semibold text-[#152a49]">Top Services</h2>
