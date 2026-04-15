@@ -9,7 +9,13 @@ type SearchParams = {
   range?: string | string[];
   start?: string | string[];
   end?: string | string[];
+  branch?: string | string[];
   p?: string | string[];
+};
+
+type BranchOption = {
+  id: string;
+  name: string;
 };
 
 type PaymentRow = {
@@ -28,6 +34,8 @@ type PaymentRow = {
   discountValue: number;
   discountAmount: number;
   discountReason: string;
+  branchId: string | null;
+  branchName: string;
 };
 
 function formatCurrency(value: number) {
@@ -129,7 +137,7 @@ function pageNum(value: string | undefined) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
 
-function buildHref(params: { range: string; start: string; end: string; p?: number }) {
+function buildHref(params: { range: string; start: string; end: string; branch: string; p?: number }) {
   const qs = new URLSearchParams();
   if (params.range) {
     qs.set("range", params.range);
@@ -139,6 +147,9 @@ function buildHref(params: { range: string; start: string; end: string; p?: numb
   }
   if (params.end) {
     qs.set("end", params.end);
+  }
+  if (params.branch && params.branch !== "all") {
+    qs.set("branch", params.branch);
   }
   if (params.p && params.p > 1) {
     qs.set("p", String(params.p));
@@ -147,7 +158,7 @@ function buildHref(params: { range: string; start: string; end: string; p?: numb
   return suffix ? `/dashboard/admin/reports/revenue?${suffix}` : "/dashboard/admin/reports/revenue";
 }
 
-function buildExportHref(params: { range: string; start: string; end: string }) {
+function buildExportHref(params: { range: string; start: string; end: string; branch: string }) {
   const qs = new URLSearchParams();
   if (params.range) {
     qs.set("range", params.range);
@@ -157,6 +168,9 @@ function buildExportHref(params: { range: string; start: string; end: string }) 
   }
   if (params.end) {
     qs.set("end", params.end);
+  }
+  if (params.branch && params.branch !== "all") {
+    qs.set("branch", params.branch);
   }
   const suffix = qs.toString();
   return suffix ? `/api/reports/revenue/export?${suffix}` : "/api/reports/revenue/export";
@@ -176,11 +190,22 @@ export default async function AdminRevenueReportPage({
   const range = single(resolvedParams.range) ?? "30d";
   const startRaw = single(resolvedParams.start) ?? "";
   const endRaw = single(resolvedParams.end) ?? "";
+  const branchRaw = single(resolvedParams.branch) ?? "all";
   const page = pageNum(single(resolvedParams.p));
 
   const { start, end, hasRange } = resolveRange(range, startRaw, endRaw);
 
   const db = await getDb();
+  const allBranchesRaw = await db
+    .collection("branches")
+    .find({}, { projection: { _id: 1, name: 1 } })
+    .sort({ name: 1 })
+    .toArray();
+  const branchOptions: BranchOption[] = allBranchesRaw
+    .map((row) => ({ id: row._id.toHexString(), name: String(row.name ?? "") }))
+    .filter((row) => row.name);
+  const selectedBranchId = branchOptions.some((branch) => branch.id === branchRaw) ? branchRaw : "all";
+
   const rows = await db
     .collection("payments")
     .find(
@@ -229,15 +254,19 @@ export default async function AdminRevenueReportPage({
         .collection("appointments")
         .find(
           { _id: { $in: Array.from(appointmentObjectIds, (id) => new ObjectId(id)) } },
-          { projection: { _id: 1, appointment_date: 1, booking_for_name: 1, patient_id: 1 } },
+          { projection: { _id: 1, appointment_date: 1, booking_for_name: 1, patient_id: 1, branch_id: 1 } },
         )
         .toArray()
     : [];
 
+  const branchObjectIds = new Set<string>();
   for (const row of appointmentRows) {
-    const typedRow = row as { patient_id?: unknown };
+    const typedRow = row as { patient_id?: unknown; branch_id?: unknown };
     if (typedRow.patient_id instanceof ObjectId) {
       patientObjectIds.add(typedRow.patient_id.toHexString());
+    }
+    if (typedRow.branch_id instanceof ObjectId) {
+      branchObjectIds.add(typedRow.branch_id.toHexString());
     }
   }
 
@@ -257,18 +286,47 @@ export default async function AdminRevenueReportPage({
     patientNameById.set(typedRow._id.toHexString(), String(typedRow.name ?? ""));
   }
 
-  const appointmentById = new Map<string, { appointmentDate: string; bookedForName: string; patientId: string | null }>();
+  const branchRows = branchObjectIds.size
+    ? await db
+        .collection("branches")
+        .find(
+          { _id: { $in: Array.from(branchObjectIds, (id) => new ObjectId(id)) } },
+          { projection: { _id: 1, name: 1 } },
+        )
+        .toArray()
+    : [];
+
+  const branchNameById = new Map<string, string>();
+  for (const row of branchRows) {
+    const typedRow = row as { _id: ObjectId; name?: unknown };
+    branchNameById.set(typedRow._id.toHexString(), String(typedRow.name ?? "Unassigned"));
+  }
+
+  const appointmentById = new Map<
+    string,
+    {
+      appointmentDate: string;
+      bookedForName: string;
+      patientId: string | null;
+      branchId: string | null;
+      branchName: string;
+    }
+  >();
   for (const row of appointmentRows) {
     const typedRow = row as {
       _id: ObjectId;
       appointment_date?: unknown;
       booking_for_name?: unknown;
       patient_id?: unknown;
+      branch_id?: unknown;
     };
+    const branchId = typedRow.branch_id instanceof ObjectId ? typedRow.branch_id.toHexString() : null;
     appointmentById.set(typedRow._id.toHexString(), {
       appointmentDate: String(typedRow.appointment_date ?? ""),
       bookedForName: String(typedRow.booking_for_name ?? ""),
       patientId: typedRow.patient_id instanceof ObjectId ? typedRow.patient_id.toHexString() : null,
+      branchId,
+      branchName: branchId ? branchNameById.get(branchId) ?? "Unassigned" : "Unassigned",
     });
   }
 
@@ -317,6 +375,8 @@ export default async function AdminRevenueReportPage({
       discountValue: Number(typedRow.discount_value ?? 0),
       discountAmount: Number(typedRow.discount_amount ?? 0),
       discountReason: String(typedRow.discount_reason ?? ""),
+      branchId: appointment?.branchId ?? null,
+      branchName: appointment?.branchName ?? "Unassigned",
     };
   });
 
@@ -328,6 +388,9 @@ export default async function AdminRevenueReportPage({
       return false;
     }
     if (end && item.createdAt > end) {
+      return false;
+    }
+    if (selectedBranchId !== "all" && item.branchId !== selectedBranchId) {
       return false;
     }
     return true;
@@ -386,7 +449,11 @@ export default async function AdminRevenueReportPage({
       </div>
 
       <section className="rounded-2xl border border-[#e7eef8] bg-white p-5 shadow-sm">
-        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" method="get">
+        <form
+          key={`${range}|${startRaw}|${endRaw}|${selectedBranchId}`}
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6"
+          method="get"
+        >
           <div className="space-y-1 lg:col-span-2">
             <label htmlFor="range" className="text-sm font-medium text-[#1d314d]">
               Range
@@ -432,7 +499,26 @@ export default async function AdminRevenueReportPage({
             />
           </div>
 
-          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-1">
+          <div className="space-y-1">
+            <label htmlFor="branch" className="text-sm font-medium text-[#1d314d]">
+              Branch
+            </label>
+            <select
+              id="branch"
+              name="branch"
+              defaultValue={selectedBranchId}
+              className="h-10 w-full rounded-lg border border-[#d8e3f1] bg-white px-3 text-sm text-[#1d314d]"
+            >
+              <option value="all">All branches</option>
+              {branchOptions.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2">
             <button
               type="submit"
               className="h-10 flex-1 rounded-lg bg-[#1a73e8] px-4 text-sm font-medium text-white transition hover:bg-[#1767cf]"
@@ -440,7 +526,7 @@ export default async function AdminRevenueReportPage({
               Apply
             </button>
             <Link
-              href={buildExportHref({ range, start: startRaw, end: endRaw })}
+              href={buildExportHref({ range, start: startRaw, end: endRaw, branch: selectedBranchId })}
               className="inline-flex h-10 items-center rounded-lg border border-[#d8e3f1] px-4 text-sm font-medium text-[#445a75]"
             >
               Export XLSX
@@ -550,7 +636,7 @@ export default async function AdminRevenueReportPage({
           </p>
           <div className="flex items-center gap-2">
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, p: currentPage - 1 })}
+              href={buildHref({ range, start: startRaw, end: endRaw, branch: selectedBranchId, p: currentPage - 1 })}
               aria-disabled={currentPage <= 1}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",
@@ -562,7 +648,7 @@ export default async function AdminRevenueReportPage({
               Previous
             </Link>
             <Link
-              href={buildHref({ range, start: startRaw, end: endRaw, p: currentPage + 1 })}
+              href={buildHref({ range, start: startRaw, end: endRaw, branch: selectedBranchId, p: currentPage + 1 })}
               aria-disabled={currentPage >= totalPages}
               className={[
                 "inline-flex h-9 items-center rounded-lg border px-3",

@@ -240,6 +240,39 @@ export async function finalizeMayaIntentByReference(
 
   const now = new Date().toISOString();
 
+  let normalizedStatus: "pending" | "failed" | "paid" = "pending";
+  try {
+    const maya = await getMayaCheckoutDetails(intent.checkout_id);
+    normalizedStatus = normalizeMayaStatus(maya.status);
+
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          status: normalizedStatus,
+          lookup_payload: maya.raw,
+          updated_at: now,
+        },
+      },
+    );
+  } catch {
+    // If Maya lookup is unavailable, keep intent pending and do not mark as paid.
+    await db.collection("payment_intents").updateOne(
+      { _id: intent._id },
+      {
+        $set: {
+          status: "pending",
+          updated_at: now,
+        },
+      },
+    );
+    return { ok: true, finalized: false, status: "pending" as const };
+  }
+
+  if (normalizedStatus !== "paid") {
+    return { ok: true, finalized: false, status: normalizedStatus as "pending" | "failed" };
+  }
+
   const appointment = await db.collection("appointments").findOne(
     { _id: intent.appointment_id },
     { projection: { status: 1, forfeited_reason: 1 } },

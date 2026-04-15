@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { ObjectId } from "mongodb";
 
 function normalizeDateStart(value: string) {
   const date = new Date(`${value}T00:00:00`);
@@ -81,25 +82,74 @@ export async function GET(req: Request) {
   const range = String(searchParams.get("range") ?? "30d");
   const startRaw = String(searchParams.get("start") ?? "");
   const endRaw = String(searchParams.get("end") ?? "");
+  const branchRaw = String(searchParams.get("branch") ?? "all");
 
   const { start, end, hasRange } = resolveRange(range, startRaw, endRaw);
+  const selectedBranchObjectId = ObjectId.isValid(branchRaw) ? new ObjectId(branchRaw) : null;
 
   const db = await getDb();
+  const selectedBranchName = selectedBranchObjectId
+    ? String(
+        (await db.collection("branches").findOne({ _id: selectedBranchObjectId }, { projection: { name: 1 } }))?.name ??
+          "Unknown branch",
+      )
+    : "All branches";
+
   const rows = await db
     .collection("payments")
-    .find({ provider: { $ne: "discount" } }, { projection: { _id: 1, amount: 1, status: 1, created_at: 1 } })
+    .find(
+      { provider: { $ne: "discount" } },
+      { projection: { _id: 1, amount: 1, status: 1, created_at: 1, appointment_id: 1 } },
+    )
     .sort({ _id: -1 })
     .limit(5000)
     .toArray();
 
+  const appointmentIds = rows
+    .map((row) => (row.appointment_id instanceof ObjectId ? row.appointment_id : null))
+    .filter((value): value is ObjectId => Boolean(value));
+
+  const appointments = appointmentIds.length
+    ? await db
+        .collection("appointments")
+        .find(
+          { _id: { $in: appointmentIds } },
+          { projection: { _id: 1, branch_id: 1 } },
+        )
+        .toArray()
+    : [];
+
+  const branchIds = appointments
+    .map((row) => (row.branch_id instanceof ObjectId ? row.branch_id : null))
+    .filter((value): value is ObjectId => Boolean(value));
+
+  const branches = branchIds.length
+    ? await db
+        .collection("branches")
+        .find({ _id: { $in: branchIds } }, { projection: { _id: 1, name: 1 } })
+        .toArray()
+    : [];
+
+  const branchNameById = new Map(branches.map((row) => [row._id.toHexString(), String(row.name ?? "Unassigned")]));
+  const appointmentBranchById = new Map(
+    appointments.map((row) => [
+      row._id.toHexString(),
+      row.branch_id instanceof ObjectId ? row.branch_id.toHexString() : null,
+    ]),
+  );
+
   const payments = rows
     .map((row) => {
       const id = row._id.toHexString();
+      const appointmentId = row.appointment_id instanceof ObjectId ? row.appointment_id.toHexString() : null;
+      const branchId = appointmentId ? appointmentBranchById.get(appointmentId) ?? null : null;
       return {
         id,
         amount: Number(row.amount ?? 0),
         status: String(row.status ?? "unknown"),
         createdAt: toDate(row.created_at, id),
+        branchId,
+        branchName: branchId ? branchNameById.get(branchId) ?? "Unassigned" : "Unassigned",
       };
     })
     .filter((item) => {
@@ -110,6 +160,9 @@ export async function GET(req: Request) {
         return false;
       }
       if (end && item.createdAt > end) {
+        return false;
+      }
+      if (selectedBranchObjectId && item.branchId !== selectedBranchObjectId.toHexString()) {
         return false;
       }
       return true;
@@ -134,6 +187,7 @@ export async function GET(req: Request) {
     { Metric: "Range", Value: range },
     { Metric: "Start", Value: startRaw || "-" },
     { Metric: "End", Value: endRaw || "-" },
+    { Metric: "Branch", Value: selectedBranchName },
     { Metric: "Total Revenue", Value: totalRevenue },
     { Metric: "Average Payment", Value: averagePayment },
     { Metric: "Paid Entries", Value: paidEntries },
@@ -145,6 +199,7 @@ export async function GET(req: Request) {
     ID: payment.id,
     Amount: payment.amount,
     Status: payment.status,
+    Branch: payment.branchName,
     Date: payment.createdAt.toISOString(),
   }));
 

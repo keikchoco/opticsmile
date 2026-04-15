@@ -15,7 +15,7 @@ import {
 import { ComboBox } from "@/components/ui/combobox";
 import ExtendAppointmentDialog from "@/components/dashboard/ExtendAppointmentDialog";
 import AppointmentPaymentsModal from "@/components/dashboard/AppointmentPaymentsModal";
-import { HandCoins, Pencil, Plus, CalendarPlus, Bell, MoreHorizontal } from "lucide-react";
+import { HandCoins, Pencil, Plus, CalendarPlus, Bell, MoreHorizontal, RefreshCw } from "lucide-react";
 
 type Appointment = {
   id: string;
@@ -102,6 +102,7 @@ export default function StaffAppointmentsPage() {
   const [dentists, setDentists] = useState<Dentist[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
+  const [isRefreshingPatients, setIsRefreshingPatients] = useState(false);
   const [slots, setSlots] = useState<SlotOption[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [staffBranchId, setStaffBranchId] = useState("");
@@ -268,6 +269,26 @@ export default function StaffAppointmentsPage() {
       setSlots([]);
     } finally {
       setSlotsLoading(false);
+    }
+  }
+
+  async function refreshPatients() {
+    setIsRefreshingPatients(true);
+    try {
+      const response = await fetch("/api/patients");
+      const body = (await response.json().catch(() => [])) as Patient[] | { error?: string };
+      if (!response.ok || !Array.isArray(body)) {
+        const message = !Array.isArray(body) ? body.error : undefined;
+        throw new Error(message ?? "Failed to refresh patients.");
+      }
+
+      setPatients(body);
+      toast.success("Patient list refreshed");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to refresh patients.";
+      toast.error(message);
+    } finally {
+      setIsRefreshingPatients(false);
     }
   }
 
@@ -735,7 +756,20 @@ export default function StaffAppointmentsPage() {
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="md:col-span-2">
-                    <label className="text-sm font-medium text-slate-700">Patient *</label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-sm font-medium text-slate-700">Patient *</label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void refreshPatients()}
+                        disabled={isRefreshingPatients}
+                        className="h-8"
+                      >
+                        <RefreshCw className={`mr-1 h-3.5 w-3.5 ${isRefreshingPatients ? "animate-spin" : ""}`} />
+                        {isRefreshingPatients ? "Refreshing..." : "Refresh"}
+                      </Button>
+                    </div>
                     <ComboBox
                       options={patients.map((p) => ({ value: p.id, label: formatPatientOptionLabel(p) }))}
                       value={createForm.patientId}

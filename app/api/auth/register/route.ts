@@ -14,6 +14,7 @@ export async function POST(req: Request) {
   const phone = String(body?.phone ?? "").trim();
   const role = String(body?.role ?? "patient") as Role;
   const branchId = body?.branchId ? String(body.branchId).trim() : null;
+  const agreeTerms = body?.agreeTerms === true;
 
   if (!name || !email || !password) {
     return NextResponse.json({ error: "Name, email and password are required." }, { status: 400 });
@@ -21,6 +22,13 @@ export async function POST(req: Request) {
 
   if (!allowedRoles.includes(role)) {
     return NextResponse.json({ error: "Invalid role." }, { status: 400 });
+  }
+
+  if (!agreeTerms) {
+    return NextResponse.json(
+      { error: "You must agree to the Terms and Conditions." },
+      { status: 400 },
+    );
   }
 
   try {
