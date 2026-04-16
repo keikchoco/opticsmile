@@ -301,22 +301,23 @@ export function normalizeMayaStatus(status: string | null) {
     return "pending" as const;
   }
 
-  if (
-    ["paid", "completed", "success", "succeeded", "payment_success"].includes(normalized) ||
-    normalized.includes("success") ||
-    normalized.includes("paid") ||
-    normalized.includes("complete")
-  ) {
+  const compact = normalized
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const tokens = compact.split("_").filter(Boolean);
+
+  const hasAnyToken = (candidates: string[]) => candidates.some((candidate) => tokens.includes(candidate));
+
+  if (["paid", "completed", "success", "succeeded", "payment_success"].includes(normalized) ||
+    ["paid", "completed", "success", "succeeded", "payment_success"].includes(compact) ||
+    hasAnyToken(["paid", "completed", "success", "succeeded"])) {
     return "paid" as const;
   }
 
   if (
     ["failed", "cancelled", "canceled", "declined", "expired", "voided"].includes(normalized) ||
-    normalized.includes("fail") ||
-    normalized.includes("cancel") ||
-    normalized.includes("declin") ||
-    normalized.includes("expir") ||
-    normalized.includes("void")
+    ["failed", "cancelled", "canceled", "declined", "expired", "voided"].includes(compact) ||
+    hasAnyToken(["failed", "cancelled", "canceled", "declined", "expired", "voided", "fail", "cancel", "decline", "expire", "void"])
   ) {
     return "failed" as const;
   }

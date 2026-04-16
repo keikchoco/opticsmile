@@ -1,8 +1,8 @@
 "use client";
-import { BookCheck, Cross, ToolCase, UserRound } from "lucide-react";
+import { BookCheck, Cross, Menu, ToolCase, UserRound, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { type MouseEvent } from "react";
+import { type MouseEvent, useState } from "react";
 
 const services = [
   {
@@ -44,28 +44,39 @@ const aboutPoints = [
 ];
 
 export default function HomePage() {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   const scrollToServices = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     document.getElementById("services")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setMobileNavOpen(false);
+  };
+
+  const scrollToAbout = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    document.getElementById("about")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setMobileNavOpen(false);
   };
 
   return (
     <div className="bg-white text-slate-800">
       <nav className="bg-white shadow-sm fixed w-full z-50">
-        <div className="mx-auto px-8 py-4 flex justify-between items-center">
+        <div className="mx-auto flex items-center justify-between px-4 py-4 md:px-8">
           <Link href="/" className="text-xl font-bold text-blue-600 -my-2">
             <Image src="/OpticSmileText.png" width={120} height={60} alt="" />
           </Link>
-          <div className="space-x-4">
+          <div className="hidden items-center space-x-4 md:flex">
             <a
               href="#services"
-              className="hidden md:inline text-gray-600 hover:text-blue-600"
+              className="text-gray-600 hover:text-blue-600"
+              onClick={scrollToServices}
             >
               Services
             </a>
             <a
               href="#about"
-              className="hidden md:inline text-gray-600 hover:text-blue-600"
+              className="text-gray-600 hover:text-blue-600"
+              onClick={scrollToAbout}
             >
               About
             </a>
@@ -88,7 +99,58 @@ export default function HomePage() {
               Login
             </a>
           </div>
+
+          <button
+            type="button"
+            aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#dbe6f3] text-[#6f84a0] hover:bg-[#f5f8fd] md:hidden"
+          >
+            {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
+
+        {mobileNavOpen ? (
+          <div className="border-t border-slate-200 bg-white px-4 pb-4 pt-2 md:hidden">
+            <div className="flex flex-col gap-2">
+              <a
+                href="#services"
+                onClick={scrollToServices}
+                className="rounded-lg px-3 py-2 text-gray-700 hover:bg-blue-50 hover:text-blue-600"
+              >
+                Services
+              </a>
+              <a
+                href="#about"
+                onClick={scrollToAbout}
+                className="rounded-lg px-3 py-2 text-gray-700 hover:bg-blue-50 hover:text-blue-600"
+              >
+                About
+              </a>
+              <Link
+                href="/dentists"
+                onClick={() => setMobileNavOpen(false)}
+                className="rounded-lg px-3 py-2 text-gray-700 hover:bg-blue-50 hover:text-blue-600"
+              >
+                Dentists
+              </Link>
+              <Link
+                href="/register"
+                onClick={() => setMobileNavOpen(false)}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-center text-white"
+              >
+                Register
+              </Link>
+              <Link
+                href="/login"
+                onClick={() => setMobileNavOpen(false)}
+                className="rounded-lg border border-blue-600 px-3 py-2 text-center text-blue-600 hover:bg-blue-50"
+              >
+                Login
+              </Link>
+            </div>
+          </div>
+        ) : null}
       </nav>
 
       {/* Hero Section */}
@@ -163,7 +225,7 @@ export default function HomePage() {
       </section>
 
       {/* About Section */}
-      <section className="flex flex-col items-center my-16">
+      <section className="flex flex-col items-center my-16" id="about">
         <h1 className="text-4xl font-bold text-[#1976D2] mb-16 text-center">
           Why Choose{" "}
           <br className="md:hidden"/>

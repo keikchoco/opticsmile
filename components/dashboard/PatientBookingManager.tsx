@@ -53,6 +53,20 @@ type BookingSummary = {
   notes: string;
 };
 
+type DentistDayOverride = {
+  date?: string;
+  status?: "open" | "closed";
+  openingTime?: string | null;
+  closingTime?: string | null;
+};
+
+type DentistAvailabilityDay = {
+  isOpen: boolean;
+  openingTime: string;
+  closingTime: string;
+  reason: "open_date" | "closed_date" | "closed_weekday" | "override_open" | "override_closed" | "default_open";
+};
+
 const MONTH_NAMES = [
   "January",
   "February",
@@ -71,6 +85,7 @@ const MONTH_NAMES = [
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const DEFAULT_CLOSED_WEEKDAYS = [0];
+const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 // Add YYYY-MM-DD entries here any time you need to block specific dates.
 const MANUALLY_DISABLED_DATES = new Set<string>([]);
@@ -178,9 +193,66 @@ function getOccupiedSlots(startSlot: string, durationMinutes: number): Set<strin
   return occupied;
 }
 
+function resolveDentistDayAvailability(
+  dateIso: string,
+  dentist: {
+    closedWeekdays?: number[];
+    closedDates?: string[];
+    openDates?: string[];
+    specificOverrides?: DentistDayOverride[];
+    openingTime?: string;
+    closingTime?: string;
+  } | null,
+): DentistAvailabilityDay {
+  const openingTime = String(dentist?.openingTime ?? "09:00");
+  const closingTime = String(dentist?.closingTime ?? "17:00");
+
+  if (!dentist) {
+    return { isOpen: true, openingTime, closingTime, reason: "default_open" };
+  }
+
+  const override = (dentist.specificOverrides ?? []).find((item) => String(item?.date ?? "").trim() === dateIso);
+  if (override?.status === "closed") {
+    return { isOpen: false, openingTime, closingTime, reason: "override_closed" };
+  }
+  if (override?.status === "open") {
+    return {
+      isOpen: true,
+      openingTime: String(override.openingTime ?? openingTime),
+      closingTime: String(override.closingTime ?? closingTime),
+      reason: "override_open",
+    };
+  }
+
+  if ((dentist.openDates ?? []).includes(dateIso)) {
+    return { isOpen: true, openingTime, closingTime, reason: "open_date" };
+  }
+
+  const parsed = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(dateIso);
+  if (parsed) {
+    const date = new Date(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]));
+    if ((dentist.closedWeekdays ?? []).includes(date.getDay())) {
+      return { isOpen: false, openingTime, closingTime, reason: "closed_weekday" };
+    }
+  }
+
+  if ((dentist.closedDates ?? []).includes(dateIso)) {
+    return { isOpen: false, openingTime, closingTime, reason: "closed_date" };
+  }
+
+  return { isOpen: true, openingTime, closingTime, reason: "default_open" };
+}
+
 export function PatientBookingManager({ initialBranchId, accountHolderName }: Props) {
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [dentists, setDentists] = useState<Dentist[]>([]);
+  const [dentists, setDentists] = useState<Array<Dentist & {
+    closedWeekdays?: number[];
+    closedDates?: string[];
+    openDates?: string[];
+    specificOverrides?: DentistDayOverride[];
+    openingTime?: string;
+    closingTime?: string;
+  }>>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [slots, setSlots] = useState<SlotOption[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
@@ -390,6 +462,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   }
 
   const selectedService = services.find((service) => service.id === serviceId) ?? null;
+  const selectedDentist = dentists.find((dentist) => dentist.id === dentistId) ?? null;
   const selectedBranch = useMemo(
     () => branches.find((branch) => branch.id === branchId) ?? null,
     [branches, branchId],
@@ -411,6 +484,15 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   const hasAvailableSlot = slots.some((slot) => slot.status === "available");
   const slotDisabled = !selectedDate || slotsLoading || !hasAvailableSlot;
   const calendarCells = buildCalendarGrid(monthCursor, closedWeekdays, closedDatesSet, openDatesSet);
+  const dentistClosedWeekdayLabels = Array.isArray(selectedDentist?.closedWeekdays)
+    ? selectedDentist.closedWeekdays
+        .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+        .sort((a, b) => a - b)
+        .map((day) => WEEKDAY_LABELS[day])
+    : [];
+  const selectedDentistDayAvailability = selectedDate
+    ? resolveDentistDayAvailability(selectedDate, selectedDentist)
+    : null;
 
   return (
     <div className="space-y-5">
@@ -487,6 +569,27 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
             </option>
           ))}
         </select>
+
+        {selectedDentist ? (
+          <div className="rounded-xl border border-[#dbe8f8] bg-[#f8fbff] p-4 text-sm text-[#4d6686]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Dentist Availability</p>
+            <p className="mt-2">
+              {selectedDentist.name}: <span className="font-medium text-[#123e70]">{selectedDentist.openingTime ?? "09:00"} - {selectedDentist.closingTime ?? "17:00"}</span>
+            </p>
+            <p className="mt-1">
+              Closed weekdays: <span className="font-medium text-[#123e70]">{dentistClosedWeekdayLabels.length > 0 ? dentistClosedWeekdayLabels.join(", ") : "None"}</span>
+            </p>
+            {selectedDentistDayAvailability ? (
+              <p className={`mt-2 rounded-md border px-3 py-2 text-xs ${selectedDentistDayAvailability.isOpen ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+                {selectedDentistDayAvailability.isOpen
+                  ? `Dentist is available on ${selectedDate} from ${selectedDentistDayAvailability.openingTime} to ${selectedDentistDayAvailability.closingTime}.`
+                  : `Dentist is not available on ${selectedDate}. Please choose another date.`}
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-slate-600">Select a date to preview this dentist's availability for that day.</p>
+            )}
+          </div>
+        ) : null}
 
         <div
           className={`rounded-xl border p-3 transition ${

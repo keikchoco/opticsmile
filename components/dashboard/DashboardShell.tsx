@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { Bell, Menu, X } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { Menu, X } from "lucide-react";
 import type { Role, UserSession } from "@/lib/types";
 import Sidebar from "@/components/dashboard/Sidebar";
-
-const roleTabs: Role[] = ["patient", "dentist", "staff", "admin"];
 
 export default function DashboardShell({
   user,
@@ -16,6 +14,7 @@ export default function DashboardShell({
   children: React.ReactNode;
 }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!mobileNavOpen) {
@@ -36,6 +35,10 @@ export default function DashboardShell({
       document.body.style.touchAction = originalBodyTouchAction;
     };
   }, [mobileNavOpen]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [pathname]);
 
   return (
     <div className="md:flex min-h-screen bg-[#f5f8fc] text-[#12263f]">
@@ -86,58 +89,24 @@ export default function DashboardShell({
       </div>
 
       <section className="flex-1">
-        {/* <header className="border-b border-[#e5ecf5] bg-[#ffffff] px-4 py-3 md:px-8 md:py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                aria-label="Open navigation"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#dbe6f3] text-[#6f84a0] hover:bg-[#f5f8fd] md:hidden"
-                onClick={() => setMobileNavOpen(true)}
-              >
-                <Menu className="h-4 w-4" />
-              </button>
-              <div className="hidden items-center rounded-full border border-[#e6edf7] bg-[#f6f9fd] p-1 lg:flex">
-                {roleTabs.map((role) => (
-                  <Link
-                    key={role}
-                    href={`/dashboard/${role}`}
-                    className={[
-                      "rounded-full px-3 py-1.5 text-xs font-semibold uppercase tracking-wide transition",
-                      user.role === role
-                        ? "bg-white text-[#1a73e8] shadow-sm"
-                        : "text-[#8ca0ba] hover:text-[#4a5f7a]",
-                    ].join(" ")}
-                  >
-                    {role}
-                  </Link>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 ml-auto">
-              <button
-                type="button"
-                aria-label="Notifications"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#dbe6f3] text-[#6f84a0] hover:bg-[#f5f8fd]"
-              >
-                <Bell className="h-4 w-4" />
-              </button>
-
-              <div className="hidden h-10 w-px bg-[#e5ecf5] sm:block" />
-
-              <div className="flex items-center gap-3">
-                <div className="text-right leading-tight">
-                  <p className="max-w-32 truncate text-sm font-semibold text-[#1e2d41] sm:max-w-none">{user.name}</p>
-                  <p className="text-xs uppercase tracking-wide text-[#8fa2b9]">{user.role}</p>
-                </div>
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#d7e3f3] bg-[#eff5ff] text-sm font-semibold text-[#1a73e8]">
-                  {user.name.charAt(0).toUpperCase()}
-                </div>
-              </div>
+        <header className="sticky top-0 z-30 border-b border-[#e5ecf5] bg-white/95 px-4 py-3 backdrop-blur md:hidden">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              aria-label="Open navigation"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#dbe6f3] text-[#6f84a0] hover:bg-[#f5f8fd]"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#6f84a0]">
+              {user.role}
+            </p>
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#d7e3f3] bg-[#eff5ff] text-sm font-semibold text-[#1a73e8]">
+              {user.name.charAt(0).toUpperCase()}
             </div>
           </div>
-        </header> */}
+        </header>
 
         <main className="p-5 md:p-8">{children}</main>
       </section>

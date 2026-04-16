@@ -1747,11 +1747,42 @@ export async function dentistsByBranch(branchId: string) {
     .collection("users")
     .find(
       { role: "dentist", branch_id: branchObjectId, deleted_at: { $exists: false } },
-      { projection: { name: 1 } },
+      {
+        projection: {
+          name: 1,
+          availability_closed_weekdays: 1,
+          availability_closed_dates: 1,
+          availability_open_dates: 1,
+          availability_specific_overrides: 1,
+          availability_opening_time: 1,
+          availability_closing_time: 1,
+        },
+      },
     )
     .sort({ name: 1 })
     .toArray();
-  return rows.map((row) => mapId(row as { _id: ObjectId; name: string }));
+  return rows.map((row) => {
+    const mapped = mapId(row as { _id: ObjectId; name: string });
+    const schedule = normalizeDentistSchedule(row as {
+      availability_closed_weekdays?: unknown;
+      availability_closed_dates?: unknown;
+      availability_open_dates?: unknown;
+      availability_specific_overrides?: unknown;
+      availability_opening_time?: unknown;
+      availability_closing_time?: unknown;
+    });
+
+    return {
+      id: mapped.id,
+      name: mapped.name,
+      closedWeekdays: schedule.closedWeekdays,
+      closedDates: schedule.closedDates,
+      openDates: schedule.openDates,
+      specificOverrides: schedule.specificOverrides,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
+    };
+  });
 }
 
 export async function allPatients() {
@@ -1773,16 +1804,42 @@ export async function allDentists() {
     .collection("users")
     .find(
       { role: "dentist", deleted_at: { $exists: false } },
-      { projection: { name: 1, branch_id: 1 } },
+      {
+        projection: {
+          name: 1,
+          branch_id: 1,
+          availability_closed_weekdays: 1,
+          availability_closed_dates: 1,
+          availability_open_dates: 1,
+          availability_specific_overrides: 1,
+          availability_opening_time: 1,
+          availability_closing_time: 1,
+        },
+      },
     )
     .sort({ name: 1 })
     .toArray();
   return rows.map((row) => {
     const mapped = mapId(row as { _id: ObjectId; name: string; branch_id?: ObjectId | null });
+    const schedule = normalizeDentistSchedule(row as {
+      availability_closed_weekdays?: unknown;
+      availability_closed_dates?: unknown;
+      availability_open_dates?: unknown;
+      availability_specific_overrides?: unknown;
+      availability_opening_time?: unknown;
+      availability_closing_time?: unknown;
+    });
+
     return {
       id: mapped.id,
       name: mapped.name,
       branch_id: objectIdOrNull((row as { branch_id?: ObjectId | null }).branch_id ?? null),
+      closedWeekdays: schedule.closedWeekdays,
+      closedDates: schedule.closedDates,
+      openDates: schedule.openDates,
+      specificOverrides: schedule.specificOverrides,
+      openingTime: schedule.openingTime,
+      closingTime: schedule.closingTime,
     };
   });
 }

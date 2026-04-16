@@ -670,14 +670,14 @@ export default function AdminAppointmentsManager() {
   return (
     <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
       <div className="p-4 border-b border-slate-200 space-y-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-semibold text-slate-700">
             Showing <span className="text-[#1a73e8]">{filteredAppointments.length}</span> of {appointments.length} appointments
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <Dialog open={batchReminderOpen} onOpenChange={setBatchReminderOpen}>
               <DialogTrigger asChild>
-                <Button className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2">
+                <Button className="w-full bg-blue-600 text-white hover:bg-blue-700 sm:w-auto flex items-center justify-center gap-2">
                   <Bell className="h-4 w-4" />
                   Send Reminders
                 </Button>
@@ -760,7 +760,7 @@ export default function AdminAppointmentsManager() {
 
             <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
               <DialogTrigger asChild>
-                <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
+                <Button className="w-full bg-emerald-600 text-white hover:bg-emerald-700 sm:w-auto flex items-center justify-center gap-2">
                   <Plus className="h-4 w-4" />
                   Walk-In
                 </Button>
@@ -980,7 +980,7 @@ export default function AdminAppointmentsManager() {
             <option value="partial">Partial</option>
             <option value="paid">Paid</option>
           </select>
-          <Button variant="outline" onClick={() => void fetchAppointments()} disabled={isLoading}>
+          <Button variant="outline" onClick={() => void fetchAppointments()} disabled={isLoading} className="w-full md:w-auto">
             {isLoading ? "Refreshing..." : "Refresh"}
           </Button>
         </div>
@@ -992,7 +992,112 @@ export default function AdminAppointmentsManager() {
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="overflow-x-auto">
+          <div className="space-y-3 px-1 md:hidden">
+            {paginatedAppointments.map((appointment) => (
+              <article key={`mobile-${appointment.id}`} className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-medium text-slate-900">{appointment.patient ?? "Unknown patient"}</p>
+                    <p className="mt-1 text-xs text-slate-500">{formatDateTime(appointment.appointment_date)}</p>
+                    <p className="mt-1 text-xs text-slate-500">Dentist: {appointment.dentist ?? "Unassigned"}</p>
+                    <p className="mt-1 text-xs text-slate-500">Branch: {appointment.branch ?? "-"}</p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusColor(
+                      appointment.status,
+                    )}`}
+                  >
+                    {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
+                  </span>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${getPaymentStatusColor(
+                      appointment.payment_status ?? "unpaid",
+                    )}`}
+                  >
+                    {appointment.payment_status ?? "unpaid"}
+                  </span>
+                  <span className="text-xs text-slate-600">Paid: {formatPhpAmount(Number(appointment.paid_amount ?? 0))}</span>
+                  <span className="text-xs text-slate-600">To Pay: {formatPhpAmount(Number(appointment.outstanding_amount ?? 0))}</span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Button size="sm" variant="outline" onClick={() => handleEditOpen(appointment)}>
+                    <Pencil className="mr-1 h-4 w-4" />
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleSendReminder(appointment.id)}
+                    disabled={appointment.status === "cancelled" || sendingReminderFor === appointment.id}
+                  >
+                    <Bell className="mr-1 h-4 w-4" />
+                    {sendingReminderFor === appointment.id ? "Sending..." : "Remind"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (
+                        appointment.patient_id &&
+                        appointment.branch_id &&
+                        appointment.dentist_id &&
+                        appointment.status !== "cancelled"
+                      ) {
+                        setExtendAppointment(appointment);
+                      }
+                    }}
+                    disabled={!appointment.patient_id || !appointment.branch_id || !appointment.dentist_id || appointment.status === "cancelled"}
+                  >
+                    <CalendarPlus className="mr-1 h-4 w-4" />
+                    Follow-up
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (Number(appointment.outstanding_amount ?? 0) > 0) {
+                        setOnsitePaymentAppointment(appointment);
+                        setOnsitePaymentNote("");
+                        const hasDiscount = Number(appointment.discount_amount ?? 0) > 0;
+                        setOnsiteDiscountType(hasDiscount ? (appointment.discount_type ?? "flat") : "none");
+                        setOnsiteDiscountValue(
+                          hasDiscount ? String(Number(appointment.discount_value ?? appointment.discount_amount ?? 0)) : "",
+                        );
+                        setOnsiteDiscountReason(String(appointment.discount_reason ?? ""));
+                      }
+                    }}
+                    disabled={Number(appointment.outstanding_amount ?? 0) <= 0}
+                  >
+                    <HandCoins className="mr-1 h-4 w-4" />
+                    Settle
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setDeleteId(appointment.id)}
+                    className="col-span-2 border-rose-200 text-rose-700 hover:bg-rose-50"
+                  >
+                    <Trash2 className="mr-1 h-4 w-4" />
+                    Cancel Appointment
+                  </Button>
+                </div>
+
+                {appointment.payment_status === "unpaid" ? null : (
+                  <AppointmentPaymentsModal
+                    appointmentId={appointment.id}
+                    label="View receipts"
+                    className="mt-3 inline-flex w-full items-center justify-center rounded-md border border-[#1a73e8] px-3 py-2 text-sm font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                  />
+                )}
+              </article>
+            ))}
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
           <Table>
             <TableHeader>
               <TableRow>

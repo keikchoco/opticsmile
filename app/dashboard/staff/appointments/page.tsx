@@ -657,13 +657,13 @@ export default function StaffAppointmentsPage() {
             <option value="partial">Partial</option>
             <option value="paid">Paid</option>
           </select>
-          <div className="flex items-center justify-between gap-2 md:col-span-2">
-            <Button variant="outline" onClick={() => void load()} disabled={loading}>
+          <div className="flex flex-col gap-2 md:col-span-2 md:flex-row md:items-center md:justify-between">
+            <Button variant="outline" onClick={() => void load()} disabled={loading} className="w-full md:w-auto">
               {loading ? "Refreshing..." : "Refresh"}
             </Button>
             <Dialog open={batchReminderOpen} onOpenChange={setBatchReminderOpen}>
               <DialogTrigger asChild>
-                <Button className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2">
+                <Button className="w-full bg-blue-600 text-white hover:bg-blue-700 md:w-auto flex items-center gap-2">
                   <Bell className="h-4 w-4" />
                   Send Reminders
                 </Button>
@@ -743,7 +743,7 @@ export default function StaffAppointmentsPage() {
             </Dialog>
             <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
               <DialogTrigger asChild>
-                <Button className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2">
+                <Button className="w-full bg-emerald-600 text-white hover:bg-emerald-700 md:w-auto flex items-center gap-2">
                   <Plus className="h-4 w-4" />
                   Walk-In
                 </Button>
@@ -934,6 +934,8 @@ export default function StaffAppointmentsPage() {
                 </span>
               </div>
               <div className="mt-3 grid gap-2">
+                <p className="text-xs text-slate-600">Dentist: <span className="font-medium text-slate-800">{row.dentist ?? "Unassigned"}</span></p>
+                <p className="text-xs text-slate-600">Service: <span className="font-medium text-slate-800">{row.service_name ?? "Dental Service"}</span></p>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${paymentChipClass(row.payment_status ?? "unpaid")}`}>
                     {row.payment_status ?? "unpaid"}
@@ -964,18 +966,63 @@ export default function StaffAppointmentsPage() {
                     </option>
                   ))}
                 </select>
-                <div className="relative">
+                <div className="grid grid-cols-2 gap-2">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={(event) => openActionMenu(event, row)}
-                    aria-label="Open appointment actions"
-                    aria-expanded={actionMenu?.row.id === row.id}
+                    onClick={() => openEditModal(row)}
                   >
-                    <MoreHorizontal className="mr-1 h-4 w-4" />
-                    Actions
+                    <Pencil className="mr-1 h-4 w-4" />
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleSendReminder(row.id)}
+                    disabled={row.status === "cancelled" || sendingReminderFor === row.id}
+                  >
+                    <Bell className="mr-1 h-4 w-4" />
+                    {sendingReminderFor === row.id ? "Sending..." : "Remind"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (row.patient_id && row.branch_id && row.dentist_id && row.status !== "cancelled") {
+                        setExtendAppointment(row);
+                      }
+                    }}
+                    disabled={!row.patient_id || !row.branch_id || !row.dentist_id || row.status === "cancelled"}
+                  >
+                    <CalendarPlus className="mr-1 h-4 w-4" />
+                    Follow-up
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (Number(row.outstanding_amount ?? 0) > 0) {
+                        setOnsitePaymentRow(row);
+                        setOnsitePaymentNote("");
+                        const hasDiscount = Number(row.discount_amount ?? 0) > 0;
+                        setOnsiteDiscountType(hasDiscount ? (row.discount_type ?? "flat") : "none");
+                        setOnsiteDiscountValue(hasDiscount ? String(Number(row.discount_value ?? row.discount_amount ?? 0)) : "");
+                        setOnsiteDiscountReason(String(row.discount_reason ?? ""));
+                      }
+                    }}
+                    disabled={Number(row.outstanding_amount ?? 0) <= 0}
+                  >
+                    <HandCoins className="mr-1 h-4 w-4" />
+                    Settle
                   </Button>
                 </div>
+                {row.payment_status !== "unpaid" ? (
+                  <AppointmentPaymentsModal
+                    appointmentId={row.id}
+                    label="View receipts"
+                    className="inline-flex w-full items-center justify-center rounded-md border border-[#1a73e8] px-3 py-2 text-sm font-medium text-[#1a73e8] transition hover:bg-blue-50"
+                  />
+                ) : null}
               </div>
             </article>
           ))}

@@ -191,6 +191,7 @@ export default function RegisterPage() {
     validators: {
       onSubmit: formSchema,
       onBlur: formSchema,
+      onChange: formSchema,
     },
   });
 
@@ -254,6 +255,15 @@ export default function RegisterPage() {
                   />
                 </span>
               </div>
+            </div>
+
+            <div className="mb-4">
+              <Link
+                href="/"
+                className="inline-flex items-center rounded-md border border-[#1976D2] px-3 py-1.5 text-xs font-medium text-[#1976D2] transition hover:bg-[#1976D2] hover:text-white md:text-sm"
+              >
+                Back to Home
+              </Link>
             </div>
 
             <h1 className="text-[#1976D2] text-2xl md:text-3xl lg:text-4xl font-bold mb-6 md:mb-8">
