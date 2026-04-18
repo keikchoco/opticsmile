@@ -222,8 +222,10 @@ export async function getMayaCheckoutDetails(checkoutId: string): Promise<MayaCh
     asString(nestedValue(raw, ["data", "requestReferenceNumber"]));
 
   const status =
-    asString(nestedValue(raw, ["status"])) ??
     asString(nestedValue(raw, ["paymentStatus"])) ??
+    asString(nestedValue(raw, ["result", "paymentStatus"])) ??
+    asString(nestedValue(raw, ["data", "paymentStatus"])) ??
+    asString(nestedValue(raw, ["status"])) ??
     asString(nestedValue(raw, ["result", "status"])) ??
     asString(nestedValue(raw, ["data", "status"]));
 
@@ -283,8 +285,10 @@ export function extractMayaWebhookDetails(payload: unknown): MayaWebhookDetails 
     asString(nestedValue(payload, ["result", "requestReferenceNumber"]));
 
   const status =
-    asString(nestedValue(payload, ["status"])) ??
     asString(nestedValue(payload, ["paymentStatus"])) ??
+    asString(nestedValue(payload, ["data", "paymentStatus"])) ??
+    asString(nestedValue(payload, ["result", "paymentStatus"])) ??
+    asString(nestedValue(payload, ["status"])) ??
     asString(nestedValue(payload, ["eventType"])) ??
     asString(nestedValue(payload, ["data", "status"]));
 
@@ -308,9 +312,9 @@ export function normalizeMayaStatus(status: string | null) {
 
   const hasAnyToken = (candidates: string[]) => candidates.some((candidate) => tokens.includes(candidate));
 
-  if (["paid", "completed", "success", "succeeded", "payment_success"].includes(normalized) ||
-    ["paid", "completed", "success", "succeeded", "payment_success"].includes(compact) ||
-    hasAnyToken(["paid", "completed", "success", "succeeded"])) {
+  if (["paid", "success", "succeeded", "payment_success"].includes(normalized) ||
+    ["paid", "success", "succeeded", "payment_success"].includes(compact) ||
+    hasAnyToken(["paid", "success", "succeeded"])) {
     return "paid" as const;
   }
 
