@@ -8,6 +8,7 @@ import PaymentReceiptModal from "@/components/dashboard/PaymentReceiptModal";
 type PaymentRow = {
   id: string;
   appointment_date: string;
+  paid_at: string;
   booked_for_name: string;
   service_name: string;
   provider?: string;
@@ -70,6 +71,21 @@ function formatAppointmentDate(value: string) {
   });
 }
 
+function formatPaidAtDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function getRemainingMs(expiresAtRaw: string | undefined, nowMs: number) {
   if (!expiresAtRaw) {
     return null;
@@ -105,6 +121,16 @@ export function PatientBillingManager({
   initialAppointmentId,
   paymentResult,
 }: Props) {
+  const sortedPayments = useMemo(
+    () =>
+      [...payments].sort((a, b) => {
+        const left = new Date(a.paid_at || a.appointment_date).getTime();
+        const right = new Date(b.paid_at || b.appointment_date).getTime();
+        return right - left;
+      }),
+    [payments],
+  );
+
   const [selectedAppointmentId, setSelectedAppointmentId] = useState(() => {
     if (initialAppointmentId && payableAppointments.some((entry) => entry.id === initialAppointmentId)) {
       return initialAppointmentId;
@@ -348,7 +374,8 @@ export function PatientBillingManager({
           <Table>
             <TableHeader>
               <TableRow className="bg-slate-50">
-                <TableHead>Date</TableHead>
+                <TableHead>Appointment Date & Time</TableHead>
+                <TableHead>Paid At</TableHead>
                 <TableHead>Service</TableHead>
                 <TableHead>Booked For</TableHead>
                 <TableHead>Provider</TableHead>
@@ -359,10 +386,13 @@ export function PatientBillingManager({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {payments.map((payment) => (
+              {sortedPayments.map((payment) => (
                 <TableRow key={payment.id}>
                   <TableCell className="font-medium text-slate-900">
                     {formatAppointmentDate(payment.appointment_date)}
+                  </TableCell>
+                  <TableCell className="font-medium text-slate-900">
+                    {formatPaidAtDate(payment.paid_at || payment.appointment_date)}
                   </TableCell>
                   <TableCell className="text-slate-700">
                     {payment.service_name || "Dental Service"}

@@ -10,6 +10,7 @@ type Appointment = {
   dentist_id?: string | null;
   branch_id?: string | null;
   appointment_date: string;
+  created_at: string;
   status: string;
   branch: string | null;
 };

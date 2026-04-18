@@ -25,6 +25,7 @@ type Appointment = {
   dentist_id: string | null;
   branch_id?: string | null;
   appointment_date: string;
+  created_at: string;
   status: string;
   payment_status?: "unpaid" | "partial" | "paid";
   payment_status_overridden?: boolean;
@@ -928,6 +929,7 @@ export default function StaffAppointmentsPage() {
                 <div>
                   <p className="text-base font-semibold text-slate-900">{row.patient}</p>
                   <p className="text-xs text-slate-500">{new Date(row.appointment_date).toLocaleString()}</p>
+                  <p className="text-xs text-slate-500">Created: {new Date(row.created_at).toLocaleString()}</p>
                 </div>
                 <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${statusChipClass(row.status)}`}>
                   {row.status}
@@ -1035,6 +1037,7 @@ export default function StaffAppointmentsPage() {
                 <th className="px-3 py-3">Patient</th>
                 <th className="px-3 py-3">Dentist</th>
                 <th className="px-3 py-3">Date</th>
+                <th className="px-3 py-3">Created At</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3">Payment</th>
                 <th className="px-3 py-3">Discount</th>
@@ -1047,7 +1050,7 @@ export default function StaffAppointmentsPage() {
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td className="px-3 py-6 text-center text-slate-500" colSpan={10}>
+                  <td className="px-3 py-6 text-center text-slate-500" colSpan={11}>
                     No appointments found.
                   </td>
                 </tr>
@@ -1070,6 +1073,7 @@ export default function StaffAppointmentsPage() {
                     </select>
                   </td>
                   <td className="px-3 py-3 text-slate-600">{new Date(row.appointment_date).toLocaleString()}</td>
+                  <td className="px-3 py-3 text-slate-600">{new Date(row.created_at).toLocaleString()}</td>
                   <td className="px-3 py-3">
                     <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${statusChipClass(row.status)}`}>
                       {row.status}

@@ -27,6 +27,7 @@ type SlotOption = { slot: string; status: "available" | "booked" | "overlap" | "
 type AppointmentRow = {
   id: string;
   appointment_date: string;
+  created_at: string;
   status: "pending" | "confirmed" | "completed" | "cancelled";
   patient: string | null;
   patient_id?: string | null;
@@ -999,6 +1000,7 @@ export default function AdminAppointmentsManager() {
                   <div>
                     <p className="font-medium text-slate-900">{appointment.patient ?? "Unknown patient"}</p>
                     <p className="mt-1 text-xs text-slate-500">{formatDateTime(appointment.appointment_date)}</p>
+                    <p className="mt-1 text-xs text-slate-500">Created: {formatDateTime(appointment.created_at)}</p>
                     <p className="mt-1 text-xs text-slate-500">Dentist: {appointment.dentist ?? "Unassigned"}</p>
                     <p className="mt-1 text-xs text-slate-500">Branch: {appointment.branch ?? "-"}</p>
                   </div>
@@ -1102,6 +1104,7 @@ export default function AdminAppointmentsManager() {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-32">Date & Time</TableHead>
+                <TableHead className="w-32">Created At</TableHead>
                 <TableHead className="w-32">Patient</TableHead>
                 <TableHead className="w-32">Dentist</TableHead>
                 <TableHead className="w-32">Branch</TableHead>
@@ -1119,6 +1122,9 @@ export default function AdminAppointmentsManager() {
                 <TableRow key={appointment.id} className="hover:bg-slate-50">
                   <TableCell className="text-sm text-slate-700 text-nowrap">
                     {formatDateTime(appointment.appointment_date)}
+                  </TableCell>
+                  <TableCell className="text-sm text-slate-700 text-nowrap">
+                    {formatDateTime(appointment.created_at)}
                   </TableCell>
                   <TableCell className="text-sm text-slate-700">
                     {appointment.patient ?? "—"}

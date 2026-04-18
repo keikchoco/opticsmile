@@ -64,7 +64,18 @@ type DentistAvailabilityDay = {
   isOpen: boolean;
   openingTime: string;
   closingTime: string;
-  reason: "open_date" | "closed_date" | "closed_weekday" | "override_open" | "override_closed" | "default_open";
+  reason:
+    | "open_date"
+    | "closed_date"
+    | "closed_weekday"
+    | "override_open"
+    | "override_closed"
+    | "override_closed_window"
+    | "default_open";
+  blockedWindow?: {
+    openingTime: string;
+    closingTime: string;
+  } | null;
 };
 
 const MONTH_NAMES = [
@@ -110,7 +121,20 @@ function monthLabel(date: Date) {
   return `${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
 }
 
-function buildCalendarGrid(monthCursor: Date, closedWeekdays: number[], closedDates: Set<string>, openDates: Set<string>) {
+function buildCalendarGrid(
+  monthCursor: Date,
+  closedWeekdays: number[],
+  closedDates: Set<string>,
+  openDates: Set<string>,
+  dentist: {
+    closedWeekdays?: number[];
+    closedDates?: string[];
+    openDates?: string[];
+    specificOverrides?: DentistDayOverride[];
+    openingTime?: string;
+    closingTime?: string;
+  } | null,
+) {
   const firstDay = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
   const gridStart = new Date(firstDay);
   gridStart.setDate(firstDay.getDate() - firstDay.getDay());
@@ -135,12 +159,14 @@ function buildCalendarGrid(monthCursor: Date, closedWeekdays: number[], closedDa
     const manuallyDisabled = MANUALLY_DISABLED_DATES.has(iso);
     const isSpecificClosedDate = closedDates.has(iso);
     const isSpecificOpenDate = openDates.has(iso);
+    const dentistAvailability = dentist ? resolveDentistDayAvailability(iso, dentist) : null;
+    const dentistForcesOpen = dentistAvailability?.isOpen === true;
     const blockedBySchedule = !isSpecificOpenDate && (isClosedWeekday || isSpecificClosedDate);
     cells.push({
       date: next,
       iso,
       inCurrentMonth: next.getMonth() === monthCursor.getMonth(),
-      disabled: isPast || isBeyondWindow || manuallyDisabled || blockedBySchedule,
+      disabled: isPast || isBeyondWindow || manuallyDisabled || ((blockedBySchedule || dentistAvailability?.isOpen === false) && !dentistForcesOpen),
     });
   }
 
@@ -207,13 +233,37 @@ function resolveDentistDayAvailability(
   const openingTime = String(dentist?.openingTime ?? "09:00");
   const closingTime = String(dentist?.closingTime ?? "17:00");
 
+  const normalizeBlockedWindow = (startTime: unknown, endTime: unknown) => {
+    const blockedOpeningTime = typeof startTime === "string" ? startTime.trim() : "";
+    const blockedClosingTime = typeof endTime === "string" ? endTime.trim() : "";
+    if (!/^\d{2}:\d{2}$/.test(blockedOpeningTime) || !/^\d{2}:\d{2}$/.test(blockedClosingTime)) {
+      return null;
+    }
+
+    return {
+      openingTime: blockedOpeningTime,
+      closingTime: blockedClosingTime,
+    };
+  };
+
   if (!dentist) {
-    return { isOpen: true, openingTime, closingTime, reason: "default_open" };
+    return { isOpen: true, openingTime, closingTime, reason: "default_open", blockedWindow: null };
   }
 
   const override = (dentist.specificOverrides ?? []).find((item) => String(item?.date ?? "").trim() === dateIso);
   if (override?.status === "closed") {
-    return { isOpen: false, openingTime, closingTime, reason: "override_closed" };
+    const blockedWindow = normalizeBlockedWindow(override.openingTime, override.closingTime);
+    if (blockedWindow) {
+      return {
+        isOpen: true,
+        openingTime,
+        closingTime,
+        reason: "override_closed_window",
+        blockedWindow,
+      };
+    }
+
+    return { isOpen: false, openingTime, closingTime, reason: "override_closed", blockedWindow: null };
   }
   if (override?.status === "open") {
     return {
@@ -221,26 +271,27 @@ function resolveDentistDayAvailability(
       openingTime: String(override.openingTime ?? openingTime),
       closingTime: String(override.closingTime ?? closingTime),
       reason: "override_open",
+      blockedWindow: null,
     };
   }
 
   if ((dentist.openDates ?? []).includes(dateIso)) {
-    return { isOpen: true, openingTime, closingTime, reason: "open_date" };
+    return { isOpen: true, openingTime, closingTime, reason: "open_date", blockedWindow: null };
   }
 
   const parsed = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(dateIso);
   if (parsed) {
     const date = new Date(Number(parsed[1]), Number(parsed[2]) - 1, Number(parsed[3]));
     if ((dentist.closedWeekdays ?? []).includes(date.getDay())) {
-      return { isOpen: false, openingTime, closingTime, reason: "closed_weekday" };
+      return { isOpen: false, openingTime, closingTime, reason: "closed_weekday", blockedWindow: null };
     }
   }
 
   if ((dentist.closedDates ?? []).includes(dateIso)) {
-    return { isOpen: false, openingTime, closingTime, reason: "closed_date" };
+    return { isOpen: false, openingTime, closingTime, reason: "closed_date", blockedWindow: null };
   }
 
-  return { isOpen: true, openingTime, closingTime, reason: "default_open" };
+  return { isOpen: true, openingTime, closingTime, reason: "default_open", blockedWindow: null };
 }
 
 export function PatientBookingManager({ initialBranchId, accountHolderName }: Props) {
@@ -273,6 +324,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
 
   const [errorMessage, setErrorMessage] = useState("");
   const [lastBooking, setLastBooking] = useState<BookingSummary | null>(null);
+  const [openDentistScheduleModal, setOpenDentistScheduleModal] = useState(false);
   const [openViewBookingModal, setOpenViewBookingModal] = useState(false);
 
   useEffect(() => {
@@ -483,7 +535,7 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   const dateDisabled = !dentistId;
   const hasAvailableSlot = slots.some((slot) => slot.status === "available");
   const slotDisabled = !selectedDate || slotsLoading || !hasAvailableSlot;
-  const calendarCells = buildCalendarGrid(monthCursor, closedWeekdays, closedDatesSet, openDatesSet);
+  const calendarCells = buildCalendarGrid(monthCursor, closedWeekdays, closedDatesSet, openDatesSet, selectedDentist);
   const dentistClosedWeekdayLabels = Array.isArray(selectedDentist?.closedWeekdays)
     ? selectedDentist.closedWeekdays
         .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
@@ -493,6 +545,34 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
   const selectedDentistDayAvailability = selectedDate
     ? resolveDentistDayAvailability(selectedDate, selectedDentist)
     : null;
+  const dentistSpecificOverrides = useMemo(
+    () =>
+      (selectedDentist?.specificOverrides ?? [])
+        .map((row) => {
+          const date = String(row?.date ?? "").trim();
+          const status = row?.status === "closed" ? "closed" : "open";
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            return null;
+          }
+
+          const openingTime = row?.openingTime ? String(row.openingTime).trim() : null;
+          const closingTime = row?.closingTime ? String(row.closingTime).trim() : null;
+          return {
+            date,
+            status,
+            openingTime,
+            closingTime,
+          };
+        })
+        .filter(
+          (
+            row,
+          ): row is { date: string; status: "open" | "closed"; openingTime: string | null; closingTime: string | null } =>
+            row !== null,
+        )
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [selectedDentist?.specificOverrides],
+  );
 
   return (
     <div className="space-y-5">
@@ -572,7 +652,16 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
 
         {selectedDentist ? (
           <div className="rounded-xl border border-[#dbe8f8] bg-[#f8fbff] p-4 text-sm text-[#4d6686]">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Dentist Availability</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5a7ba2]">Dentist Availability</p>
+              <button
+                type="button"
+                onClick={() => setOpenDentistScheduleModal(true)}
+                className="rounded-md border border-[#1a73e8] bg-white px-3 py-1.5 text-xs font-semibold text-[#1a73e8] transition hover:bg-blue-50"
+              >
+                View Full Schedule
+              </button>
+            </div>
             <p className="mt-2">
               {selectedDentist.name}: <span className="font-medium text-[#123e70]">{selectedDentist.openingTime ?? "09:00"} - {selectedDentist.closingTime ?? "17:00"}</span>
             </p>
@@ -582,7 +671,9 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
             {selectedDentistDayAvailability ? (
               <p className={`mt-2 rounded-md border px-3 py-2 text-xs ${selectedDentistDayAvailability.isOpen ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
                 {selectedDentistDayAvailability.isOpen
-                  ? `Dentist is available on ${selectedDate} from ${selectedDentistDayAvailability.openingTime} to ${selectedDentistDayAvailability.closingTime}.`
+                  ? selectedDentistDayAvailability.blockedWindow
+                    ? `Dentist is available on ${selectedDate} except for ${selectedDentistDayAvailability.blockedWindow.openingTime} to ${selectedDentistDayAvailability.blockedWindow.closingTime}.`
+                    : `Dentist is available on ${selectedDate} from ${selectedDentistDayAvailability.openingTime} to ${selectedDentistDayAvailability.closingTime}.`
                   : `Dentist is not available on ${selectedDate}. Please choose another date.`}
               </p>
             ) : (
@@ -881,6 +972,80 @@ export function PatientBookingManager({ initialBranchId, accountHolderName }: Pr
               className="rounded-lg bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1666cd]"
             >
               Book Another
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={openDentistScheduleModal} onOpenChange={setOpenDentistScheduleModal}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{selectedDentist?.name ?? "Dentist"} - Full Schedule Availability</DialogTitle>
+            <DialogDescription>
+              Review weekly hours and specific date overrides before selecting your booking slot.
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedDentist ? (
+            <div className="space-y-4 text-sm text-slate-700">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <p>
+                  <span className="font-semibold text-slate-900">Default Hours:</span>{" "}
+                  {selectedDentist.openingTime ?? "09:00"} - {selectedDentist.closingTime ?? "17:00"}
+                </p>
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Weekly Availability</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {WEEKDAY_LABELS.map((day, index) => {
+                    const isClosed = Array.isArray(selectedDentist.closedWeekdays) && selectedDentist.closedWeekdays.includes(index);
+                    return (
+                      <div key={day} className="flex items-center justify-between rounded-md border border-slate-200 bg-white px-3 py-2">
+                        <span>{day}</span>
+                        <span className={`text-xs font-semibold ${isClosed ? "text-rose-600" : "text-emerald-600"}`}>
+                          {isClosed ? "Closed" : "Open"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Specific Date Overrides</p>
+                {dentistSpecificOverrides.length === 0 ? (
+                  <p className="rounded-md border border-slate-200 bg-white px-3 py-2 text-slate-600">No specific date overrides configured.</p>
+                ) : (
+                  <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border border-slate-200 bg-white p-2">
+                    {dentistSpecificOverrides.map((row) => (
+                      <div key={`${row.date}-${row.status}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-100 px-3 py-2">
+                        <div>
+                          <p className="font-medium text-slate-900">{row.date}</p>
+                          <p className="text-xs text-slate-600">
+                            {row.openingTime && row.closingTime
+                              ? `${row.openingTime} - ${row.closingTime}`
+                              : "Uses default hours"}
+                          </p>
+                        </div>
+                        <span className={`rounded-full px-2 py-1 text-xs font-semibold ${row.status === "open" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                          {row.status === "open" ? "Open" : "Closed"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setOpenDentistScheduleModal(false)}
+              className="rounded-lg bg-[#1a73e8] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1666cd]"
+            >
+              Close
             </button>
           </DialogFooter>
         </DialogContent>

@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 type AppointmentRow = {
   id: string;
   appointment_date: string;
+  created_at: string;
   status: string;
   dentist_note?: string;
   forfeited_reason?: string;
@@ -224,6 +225,7 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
         <TableHeader>
           <TableRow className="bg-slate-50">
             <TableHead>Date</TableHead>
+            <TableHead>Created At</TableHead>
             <TableHead>Branch</TableHead>
             <TableHead>Dentist</TableHead>
             <TableHead>Service</TableHead>
@@ -247,6 +249,7 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
             return (
               <TableRow key={appointment.id}>
                 <TableCell className="font-medium text-slate-900">{formatDate(appointment.appointment_date)}</TableCell>
+                <TableCell className="text-slate-600">{formatDate(appointment.created_at)}</TableCell>
                 <TableCell>{appointment.branch ?? "Unknown Branch"}</TableCell>
                 <TableCell>{appointment.dentist ?? "Unassigned Dentist"}</TableCell>
                 <TableCell>

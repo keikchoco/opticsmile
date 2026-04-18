@@ -413,7 +413,9 @@ export default function BranchScheduleManager({ branches, twoColumnCalendar = fa
 
     const normalizedOverrides = Array.from(overrideMap.values()).sort((a, b) => a.date.localeCompare(b.date));
     const closedDates = normalizedOverrides.filter((row) => row.status === "closed").map((row) => row.date);
-    const openDates = normalizedOverrides.filter((row) => row.status === "open").map((row) => row.date);
+    const openDates = normalizedOverrides
+      .filter((row) => row.status === "open" && !row.openingTime && !row.closingTime)
+      .map((row) => row.date);
 
     setIsSaving(true);
     try {

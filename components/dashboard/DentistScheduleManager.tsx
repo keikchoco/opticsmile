@@ -13,6 +13,7 @@ type Appointment = {
   dentist_id?: string | null;
   branch_id?: string | null;
   appointment_date: string;
+  created_at: string;
   status: string;
   branch: string | null;
 };
@@ -235,6 +236,7 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
                     <div>
                       <p className="font-medium text-slate-900">{row.patient ?? "Unknown patient"}</p>
                       <p className="mt-1 text-xs text-slate-500">{formatDateTime(row.appointment_date)}</p>
+                      <p className="mt-1 text-xs text-slate-500">Created: {formatDateTime(row.created_at)}</p>
                     </div>
                     <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(row.status)}`}>
                       {row.status}
@@ -272,6 +274,7 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
                   <TableRow className="bg-slate-50">
                     <TableHead>Patient</TableHead>
                     <TableHead>Date & Time</TableHead>
+                    <TableHead>Created At</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
@@ -281,6 +284,7 @@ export default function DentistScheduleManager({ initialRows }: { initialRows: A
                     <TableRow key={row.id}>
                       <TableCell className="font-medium text-slate-900">{row.patient ?? "Unknown patient"}</TableCell>
                       <TableCell>{formatDateTime(row.appointment_date)}</TableCell>
+                      <TableCell>{formatDateTime(row.created_at)}</TableCell>
                       <TableCell>
                         <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(row.status)}`}>
                           {row.status}

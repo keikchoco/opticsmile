@@ -447,6 +447,26 @@ export default function DentistAvailabilityManager({
         }
       }
 
+      if (row.status === "closed") {
+        if ((row.openingTime && !row.closingTime) || (!row.openingTime && row.closingTime)) {
+          toast.error("Closed overrides must include both blocked start and end times, or neither.");
+          return;
+        }
+
+        if (row.openingTime && row.closingTime) {
+          const rowOpenMinutes = parseTimeToMinutes(row.openingTime);
+          const rowCloseMinutes = parseTimeToMinutes(row.closingTime);
+          if (rowOpenMinutes === null || rowCloseMinutes === null) {
+            toast.error("Blocked hours must be valid 30-minute time values.");
+            return;
+          }
+          if (rowCloseMinutes - rowOpenMinutes < 30) {
+            toast.error("Blocked end time must be at least 30 minutes after blocked start time.");
+            return;
+          }
+        }
+      }
+
       localOverrideMap.set(date, {
         ...row,
         date,
@@ -454,8 +474,12 @@ export default function DentistAvailabilityManager({
     }
 
     const normalizedOverrides = Array.from(localOverrideMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-    const closedDates = normalizedOverrides.filter((row) => row.status === "closed").map((row) => row.date);
-    const openDates = normalizedOverrides.filter((row) => row.status === "open").map((row) => row.date);
+    const closedDates = normalizedOverrides
+      .filter((row) => row.status === "closed" && !row.openingTime && !row.closingTime)
+      .map((row) => row.date);
+    const openDates = normalizedOverrides
+      .filter((row) => row.status === "open" && !row.openingTime && !row.closingTime)
+      .map((row) => row.date);
 
     setIsSaving(true);
     try {
@@ -471,8 +495,8 @@ export default function DentistAvailabilityManager({
           specificOverrides: normalizedOverrides.map((row) => ({
             date: row.date,
             status: row.status,
-            openingTime: row.status === "open" ? row.openingTime : null,
-            closingTime: row.status === "open" ? row.closingTime : null,
+            openingTime: row.openingTime,
+            closingTime: row.closingTime,
           })),
         }),
       });
@@ -681,7 +705,7 @@ export default function DentistAvailabilityManager({
                     <p className="text-xs font-semibold uppercase tracking-wide text-[#2f5f95]">
                       Selected Date: {pendingOverride.date}
                     </p>
-                    <p className="text-xs text-slate-600">This date is selected but not yet applied as an override.</p>
+                    <p className="text-xs text-slate-600">This date is selected but not yet applied as an override. Closed rows use the time window as the blocked period.</p>
                     <div className="grid gap-2 md:grid-cols-[1fr_120px_120px_110px_auto]">
                       <Input type="date" value={pendingOverride.date} disabled />
                       <Input
@@ -693,7 +717,7 @@ export default function DentistAvailabilityManager({
                             current ? { ...current, openingTime: event.target.value } : current,
                           )
                         }
-                        disabled={isSaving || pendingOverride.status !== "open"}
+                        disabled={isSaving}
                       />
                       <Input
                         type="time"
@@ -704,7 +728,7 @@ export default function DentistAvailabilityManager({
                             current ? { ...current, closingTime: event.target.value } : current,
                           )
                         }
-                        disabled={isSaving || pendingOverride.status !== "open"}
+                        disabled={isSaving}
                       />
                       <select
                         value={pendingOverride.status}
@@ -739,7 +763,6 @@ export default function DentistAvailabilityManager({
                 ) : null}
 
                 {specificOverrides.map((row, index) => {
-                  const isOpen = row.status === "open";
                   const isActive = activeOverrideDate !== null && row.date === activeOverrideDate;
                   return (
                     <div
@@ -760,14 +783,14 @@ export default function DentistAvailabilityManager({
                         step="1800"
                         value={row.openingTime}
                         onChange={(event) => updateSpecificOverrideRow(index, "openingTime", event.target.value)}
-                        disabled={isSaving || !isOpen}
+                        disabled={isSaving}
                       />
                       <Input
                         type="time"
                         step="1800"
                         value={row.closingTime}
                         onChange={(event) => updateSpecificOverrideRow(index, "closingTime", event.target.value)}
-                        disabled={isSaving || !isOpen}
+                        disabled={isSaving}
                       />
                       <select
                         value={row.status}
@@ -781,6 +804,9 @@ export default function DentistAvailabilityManager({
                       <Button type="button" variant="destructive" size="sm" onClick={() => removeSpecificOverrideRow(index)} disabled={isSaving}>
                         Remove
                       </Button>
+                      <p className="text-[10px] text-slate-500 md:col-span-5">
+                        Closed overrides block the selected time window. Leave the window blank for a full-day closure, or set the exact hours to block only part of the day.
+                      </p>
                     </div>
                   );
                 })}

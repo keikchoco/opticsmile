@@ -356,6 +356,18 @@ type BranchSchedule = {
   closingTime: string;
 };
 
+type DayBlockedWindow = {
+  openingMinutes: number;
+  closingMinutes: number;
+};
+
+type DayAvailability = {
+  isOpen: boolean;
+  openingTime: string;
+  closingTime: string;
+  blockedWindows: DayBlockedWindow[];
+};
+
 const DEFAULT_BRANCH_SCHEDULE: BranchSchedule = {
   closedWeekdays: [0],
   closedDates: [],
@@ -392,6 +404,23 @@ function parseScheduleTimeToMinutes(value: string) {
   }
 
   return hour * 60 + minute;
+}
+
+function toBlockedWindow(openingTime: string | null, closingTime: string | null) {
+  if (!openingTime || !closingTime) {
+    return null;
+  }
+
+  const openingMinutes = parseScheduleTimeToMinutes(openingTime);
+  const closingMinutes = parseScheduleTimeToMinutes(closingTime);
+  if (openingMinutes === null || closingMinutes === null || closingMinutes - openingMinutes < 30) {
+    return null;
+  }
+
+  return {
+    openingMinutes,
+    closingMinutes,
+  } satisfies DayBlockedWindow;
 }
 
 function normalizeBranchSchedule(raw: {
@@ -468,11 +497,15 @@ function normalizeBranchSchedule(raw: {
     }
   }
   for (const date of legacyOpenDates) {
-    specificMap.set(date, { date, status: "open", openingTime: null, closingTime: null });
+    if (!specificMap.has(date)) {
+      specificMap.set(date, { date, status: "open", openingTime: null, closingTime: null });
+    }
   }
 
   const specificOverrides = Array.from(specificMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-  const closedDates = specificOverrides.filter((item) => item.status === "closed").map((item) => item.date);
+  const closedDates = specificOverrides
+    .filter((item) => item.status === "closed" && !item.openingTime && !item.closingTime)
+    .map((item) => item.date);
   const openDates = specificOverrides.filter((item) => item.status === "open").map((item) => item.date);
 
   const openingTimeRaw = String(raw?.opening_time ?? defaults.openingTime).trim();
@@ -617,15 +650,26 @@ async function getBranchScheduleByObjectId(db: Awaited<ReturnType<typeof getDb>>
   } | null) ?? null);
 }
 
-function getDaySchedule(date: Date, schedule: BranchSchedule) {
+function getDaySchedule(date: Date, schedule: BranchSchedule): DayAvailability {
   const dateOnly = toDateOnlyIso(date);
   const override = schedule.specificOverrides.find((item) => item.date === dateOnly);
   if (override) {
     if (override.status === "closed") {
+      const blockedWindow = toBlockedWindow(override.openingTime, override.closingTime);
+      if (blockedWindow) {
+        return {
+          isOpen: true,
+          openingTime: schedule.openingTime,
+          closingTime: schedule.closingTime,
+          blockedWindows: [blockedWindow],
+        };
+      }
+
       return {
         isOpen: false,
         openingTime: schedule.openingTime,
         closingTime: schedule.closingTime,
+        blockedWindows: [],
       };
     }
 
@@ -641,6 +685,7 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
         isOpen: true,
         openingTime: override.openingTime,
         closingTime: override.closingTime,
+        blockedWindows: [],
       };
     }
 
@@ -648,6 +693,7 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
       isOpen: true,
       openingTime: schedule.openingTime,
       closingTime: schedule.closingTime,
+      blockedWindows: [],
     };
   }
 
@@ -656,6 +702,7 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
       isOpen: false,
       openingTime: schedule.openingTime,
       closingTime: schedule.closingTime,
+      blockedWindows: [],
     };
   }
 
@@ -664,6 +711,7 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
       isOpen: false,
       openingTime: schedule.openingTime,
       closingTime: schedule.closingTime,
+      blockedWindows: [],
     };
   }
 
@@ -671,6 +719,28 @@ function getDaySchedule(date: Date, schedule: BranchSchedule) {
     isOpen: true,
     openingTime: schedule.openingTime,
     closingTime: schedule.closingTime,
+    blockedWindows: [],
+  };
+}
+
+function getExplicitOpenOverride(date: Date, schedule: BranchSchedule) {
+  const dateOnly = toDateOnlyIso(date);
+  const override = schedule.specificOverrides.find((item) => item.date === dateOnly && item.status === "open");
+  if (!override) {
+    return null;
+  }
+
+  const openingTime = override.openingTime ?? schedule.openingTime;
+  const closingTime = override.closingTime ?? schedule.closingTime;
+  const openingMinutes = parseScheduleTimeToMinutes(openingTime);
+  const closingMinutes = parseScheduleTimeToMinutes(closingTime);
+  if (openingMinutes === null || closingMinutes === null || closingMinutes - openingMinutes < 30) {
+    return null;
+  }
+
+  return {
+    openingTime,
+    closingTime,
   };
 }
 
@@ -709,21 +779,33 @@ function buildConstrainedTimeSlots(date: string, schedules: BranchSchedule[]) {
 
   let latestOpening = 0;
   let earliestClosing = 24 * 60;
+  const blockedWindows: DayBlockedWindow[] = [];
+  let contributingSchedules = 0;
 
   for (const schedule of schedules) {
     const daySchedule = getDaySchedule(parsedDate, schedule);
-    if (!daySchedule.isOpen) {
-      return [];
+    const explicitOpenOverride = getExplicitOpenOverride(parsedDate, schedule);
+    const effectiveHours = explicitOpenOverride ?? (daySchedule.isOpen ? { openingTime: daySchedule.openingTime, closingTime: daySchedule.closingTime } : null);
+    if (!effectiveHours) {
+      continue;
     }
 
-    const openingMinutes = parseScheduleTimeToMinutes(daySchedule.openingTime);
-    const closingMinutes = parseScheduleTimeToMinutes(daySchedule.closingTime);
+    const openingTime = effectiveHours.openingTime;
+    const closingTime = effectiveHours.closingTime;
+    const openingMinutes = parseScheduleTimeToMinutes(openingTime);
+    const closingMinutes = parseScheduleTimeToMinutes(closingTime);
     if (openingMinutes === null || closingMinutes === null) {
       return [];
     }
 
     latestOpening = Math.max(latestOpening, openingMinutes);
     earliestClosing = Math.min(earliestClosing, closingMinutes);
+    blockedWindows.push(...daySchedule.blockedWindows);
+    contributingSchedules += 1;
+  }
+
+  if (contributingSchedules === 0) {
+    return [];
   }
 
   if (earliestClosing - latestOpening < 30) {
@@ -732,6 +814,12 @@ function buildConstrainedTimeSlots(date: string, schedules: BranchSchedule[]) {
 
   const slots: string[] = [];
   for (let minuteOffset = latestOpening; minuteOffset < earliestClosing; minuteOffset += 30) {
+    const slotEnd = minuteOffset + 30;
+    const overlapsBlockedWindow = blockedWindows.some((window) => minuteOffset < window.closingMinutes && slotEnd > window.openingMinutes);
+    if (overlapsBlockedWindow) {
+      continue;
+    }
+
     const hourString = String(Math.floor(minuteOffset / 60)).padStart(2, "0");
     const minuteString = String(minuteOffset % 60).padStart(2, "0");
     slots.push(`${date}T${hourString}:${minuteString}`);
@@ -763,6 +851,12 @@ function buildClinicTimeSlots(date: string, schedule: BranchSchedule) {
 
   const slots: string[] = [];
   for (let minuteOffset = openingMinutes; minuteOffset < closingMinutes; minuteOffset += 30) {
+    const slotEnd = minuteOffset + 30;
+    const overlapsBlockedWindow = daySchedule.blockedWindows.some((window) => minuteOffset < window.closingMinutes && slotEnd > window.openingMinutes);
+    if (overlapsBlockedWindow) {
+      continue;
+    }
+
     const hourString = String(Math.floor(minuteOffset / 60)).padStart(2, "0");
     const minuteString = String(minuteOffset % 60).padStart(2, "0");
     slots.push(`${date}T${hourString}:${minuteString}`);
@@ -2317,6 +2411,7 @@ export async function appointmentsForPatient(patientId: string) {
     const appointment = row as {
       _id: ObjectId;
       appointment_date?: string;
+      created_at?: string;
       status?: AppointmentStatus;
       dentist_note?: string;
       patient_id?: ObjectId;
@@ -2384,6 +2479,7 @@ export async function appointmentsForPatient(patientId: string) {
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
+      created_at: resolveAppointmentCreatedAt({ created_at: appointment.created_at, _id: appointment._id }).toISOString(),
       status: (appointment.status ?? "pending") as AppointmentStatus,
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
@@ -2447,6 +2543,7 @@ export async function appointmentsForDentist(dentistId: string) {
     const appointment = row as {
       _id: ObjectId;
       appointment_date?: string;
+      created_at?: string;
       status?: AppointmentStatus;
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
@@ -2459,6 +2556,7 @@ export async function appointmentsForDentist(dentistId: string) {
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
+      created_at: resolveAppointmentCreatedAt({ created_at: appointment.created_at, _id: appointment._id }).toISOString(),
       status: (appointment.status ?? "pending") as AppointmentStatus,
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
@@ -2517,6 +2615,7 @@ export async function appointmentsForBranch(branchId: string) {
     const appointment = row as {
       _id: ObjectId;
       appointment_date?: string;
+      created_at?: string;
       status?: AppointmentStatus;
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
@@ -2578,6 +2677,7 @@ export async function appointmentsForBranch(branchId: string) {
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
+      created_at: resolveAppointmentCreatedAt({ created_at: appointment.created_at, _id: appointment._id }).toISOString(),
       status: (appointment.status ?? "pending") as AppointmentStatus,
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
@@ -2672,6 +2772,7 @@ export async function appointmentsAll() {
     const appointment = row as {
       _id: ObjectId;
       appointment_date?: string;
+      created_at?: string;
       status?: AppointmentStatus;
       patient_id?: ObjectId;
       dentist_id?: ObjectId;
@@ -2731,6 +2832,7 @@ export async function appointmentsAll() {
     return {
       id: appointment._id.toHexString(),
       appointment_date: String(appointment.appointment_date ?? ""),
+      created_at: resolveAppointmentCreatedAt({ created_at: appointment.created_at, _id: appointment._id }).toISOString(),
       status: (appointment.status ?? "pending") as AppointmentStatus,
       patient_id: objectIdOrNull(appointment.patient_id),
       dentist_id: objectIdOrNull(appointment.dentist_id),
@@ -3189,9 +3291,10 @@ export async function paymentsForPatient(patientId: string) {
           appointment_date: "$appointment_doc.appointment_date",
           booked_for_name: "$appointment_doc.booking_for_name",
           service_name: { $first: "$service_doc.name" },
+          paid_at: { $ifNull: ["$paid_at", "$created_at"] },
         },
       },
-      { $sort: { created_at: -1 } },
+      { $sort: { paid_at: -1 } },
     ])
     .toArray();
 
@@ -3200,6 +3303,7 @@ export async function paymentsForPatient(patientId: string) {
       _id: ObjectId;
       appointment_id?: ObjectId;
       appointment_date?: string;
+      paid_at?: string;
       booked_for_name?: string;
       service_name?: string;
       amount?: number;
@@ -3214,6 +3318,7 @@ export async function paymentsForPatient(patientId: string) {
       id: payment._id.toHexString(),
       appointment_id: objectIdOrNull(payment.appointment_id),
       appointment_date: String(payment.appointment_date ?? ""),
+      paid_at: String(payment.paid_at ?? ""),
       booked_for_name: String(payment.booked_for_name ?? "").trim() || "Self",
       service_name: String(payment.service_name ?? "").trim() || "Dental Service",
       provider: String(payment.provider ?? "").trim().toLowerCase() || "unknown",
