@@ -24,6 +24,17 @@ type ReconcileResult =
   | { ok: true; finalized: false; status: "pending" | "failed" }
   | { ok: true; finalized: true; paymentId: string };
 
+function shouldDebugPayments() {
+  return String(process.env.PAYMENT_DEBUG_LOGS ?? "").trim().toLowerCase() === "true";
+}
+
+function debugId(value: unknown) {
+  const input = String(value ?? "").trim();
+  if (!input) return "-";
+  if (input.length <= 12) return input;
+  return `${input.slice(0, 6)}...${input.slice(-6)}`;
+}
+
 async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileResult> {
   const db = await getDb();
 
@@ -34,6 +45,16 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
   const maya = await getMayaCheckoutDetails(intent.checkout_id);
   const normalizedStatus = normalizeMayaStatus(maya.status);
   const now = new Date().toISOString();
+
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][reconcile] finalizeIntent status lookup", {
+      intentId: intent._id.toHexString(),
+      checkoutId: debugId(intent.checkout_id),
+      rrn: debugId(intent.request_reference_number ?? maya.requestReferenceNumber),
+      rawStatus: maya.status,
+      normalizedStatus,
+    });
+  }
 
   await db.collection("payment_intents").updateOne(
     { _id: intent._id },
@@ -47,6 +68,12 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
   );
 
   if (normalizedStatus !== "paid") {
+    if (shouldDebugPayments()) {
+      console.info("[payment-debug][reconcile] non-paid status, no payment record created", {
+        intentId: intent._id.toHexString(),
+        normalizedStatus,
+      });
+    }
     return { ok: true, finalized: false, status: normalizedStatus as "pending" | "failed" };
   }
 
@@ -80,6 +107,14 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
   );
 
   if (existingPayment?._id instanceof ObjectId) {
+    if (shouldDebugPayments()) {
+      console.info("[payment-debug][reconcile] existing payment record found", {
+        intentId: intent._id.toHexString(),
+        paymentId: existingPayment._id.toHexString(),
+        checkoutId: debugId(intent.checkout_id),
+      });
+    }
+
     await db.collection("payment_intents").updateOne(
       { _id: intent._id },
       {
@@ -100,6 +135,16 @@ async function finalizeIntent(intent: PaymentIntentRecord): Promise<ReconcileRes
   }
 
   const amount = Number(intent.amount ?? 0);
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][reconcile] creating payment record", {
+      intentId: intent._id.toHexString(),
+      checkoutId: debugId(intent.checkout_id),
+      rrn: debugId(maya.requestReferenceNumber ?? intent.request_reference_number),
+      appointmentId: intent.appointment_id?.toHexString?.() ?? "-",
+      amount: Number(amount.toFixed(2)),
+    });
+  }
+
   const created = await db.collection("payments").insertOne({
     appointment_id: intent.appointment_id,
     amount: Number(amount.toFixed(2)),
@@ -163,6 +208,16 @@ export async function reconcileMayaPaymentForPatient(patientId: string, requestR
     sort: { updated_at: -1 },
   }) as PaymentIntentRecord | null;
 
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][reconcile] reconcileMayaPaymentForPatient lookup", {
+      patientId: debugId(patientId),
+      rrn: debugId(trimmedRrn),
+      foundIntent: Boolean(intent),
+      intentId: intent?._id?.toHexString?.() ?? "-",
+      intentStatus: intent?.status ?? "-",
+    });
+  }
+
   if (!intent) {
     return { ok: false, reason: "intent_not_found" as const };
   }
@@ -189,6 +244,15 @@ export async function reconcilePendingMayaPaymentsForPatient(patientId: string, 
       limit,
     },
   ).toArray() as PaymentIntentRecord[];
+
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][reconcile] reconcilePendingMayaPaymentsForPatient", {
+      patientId: debugId(patientId),
+      limit,
+      pendingCount: pendingIntents.length,
+      pendingIntentIds: pendingIntents.map((intent) => intent._id.toHexString()),
+    });
+  }
 
   let finalizedCount = 0;
   for (const intent of pendingIntents) {
@@ -244,6 +308,16 @@ export async function finalizeMayaIntentByReference(
   try {
     const maya = await getMayaCheckoutDetails(intent.checkout_id);
     normalizedStatus = normalizeMayaStatus(maya.status);
+
+    if (shouldDebugPayments()) {
+      console.info("[payment-debug][reconcile] finalizeMayaIntentByReference status lookup", {
+        intentId: intent._id.toHexString(),
+        checkoutId: debugId(intent.checkout_id),
+        rrn: debugId(intent.request_reference_number),
+        rawStatus: maya.status,
+        normalizedStatus,
+      });
+    }
 
     await db.collection("payment_intents").updateOne(
       { _id: intent._id },

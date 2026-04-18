@@ -24,6 +24,17 @@ type PaymentIntentRecord = {
   discount_amount?: number;
 };
 
+function shouldDebugPayments() {
+  return String(process.env.PAYMENT_DEBUG_LOGS ?? "").trim().toLowerCase() === "true";
+}
+
+function debugId(value: unknown) {
+  const input = String(value ?? "").trim();
+  if (!input) return "-";
+  if (input.length <= 12) return input;
+  return `${input.slice(0, 6)}...${input.slice(-6)}`;
+}
+
 export async function POST(req: Request) {
   const rawBody = await req.text();
   const signatureHeader =
@@ -83,6 +94,16 @@ export async function POST(req: Request) {
   const now = new Date().toISOString();
   const normalizedStatus = normalizeMayaStatus(details.status);
 
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][webhook] received", {
+      checkoutId: debugId(details.checkoutId),
+      rrn: debugId(details.requestReferenceNumber),
+      rawStatus: details.status,
+      normalizedStatus,
+      intentId: intent._id.toHexString(),
+    });
+  }
+
   const updateResult = await db.collection("payment_intents").findOneAndUpdate(
     { _id: intent._id },
     {
@@ -97,6 +118,14 @@ export async function POST(req: Request) {
 
   const latestIntent = (updateResult ?? intent) as PaymentIntentRecord;
   if (normalizedStatus !== "paid") {
+    if (shouldDebugPayments()) {
+      console.info("[payment-debug][webhook] skipping payment insert due to non-paid status", {
+        intentId: latestIntent._id.toHexString(),
+        checkoutId: debugId(details.checkoutId ?? latestIntent.checkout_id),
+        rrn: debugId(details.requestReferenceNumber ?? latestIntent.request_reference_number),
+        normalizedStatus,
+      });
+    }
     return NextResponse.json({ ok: true, status: normalizedStatus });
   }
 
@@ -130,6 +159,14 @@ export async function POST(req: Request) {
     : null;
 
   if (existingPayment?._id instanceof ObjectId) {
+    if (shouldDebugPayments()) {
+      console.info("[payment-debug][webhook] existing payment record reused", {
+        intentId: latestIntent._id.toHexString(),
+        paymentId: existingPayment._id.toHexString(),
+        checkoutId: debugId(checkoutId),
+      });
+    }
+
     await db.collection("payment_intents").updateOne(
       { _id: latestIntent._id },
       {
@@ -150,6 +187,16 @@ export async function POST(req: Request) {
   }
 
   const amount = Number(latestIntent.amount ?? 0);
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][webhook] creating payment record", {
+      intentId: latestIntent._id.toHexString(),
+      appointmentId: latestIntent.appointment_id?.toHexString?.() ?? "-",
+      checkoutId: debugId(checkoutId),
+      rrn: debugId(latestIntent.request_reference_number ?? details.requestReferenceNumber),
+      amount: Number(amount.toFixed(2)),
+    });
+  }
+
   const created = await db.collection("payments").insertOne({
     appointment_id: latestIntent.appointment_id,
     amount: Number(amount.toFixed(2)),

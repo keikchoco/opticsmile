@@ -16,6 +16,17 @@ function single(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function shouldDebugPayments() {
+  return String(process.env.PAYMENT_DEBUG_LOGS ?? "").trim().toLowerCase() === "true";
+}
+
+function debugId(value: unknown) {
+  const input = String(value ?? "").trim();
+  if (!input) return "-";
+  if (input.length <= 12) return input;
+  return `${input.slice(0, 6)}...${input.slice(-6)}`;
+}
+
 export default async function PatientBillingPage({
   searchParams,
 }: {
@@ -31,6 +42,15 @@ export default async function PatientBillingPage({
   const rrnValue = single(resolvedParams.rrn);
   const appointmentIdValue = single(resolvedParams.appointmentId);
 
+  if (shouldDebugPayments()) {
+    console.info("[payment-debug][billing-page] request", {
+      patientId: debugId(session.id),
+      payment: paymentValue ?? null,
+      rrn: debugId(rrnValue),
+      appointmentId: debugId(appointmentIdValue),
+    });
+  }
+
   try {
     await reconcilePendingMayaPaymentsForPatient(session.id, 5);
   } catch {
@@ -43,6 +63,11 @@ export default async function PatientBillingPage({
     } catch {
       // Keep billing page available even if provider reconciliation is temporarily unavailable.
     }
+  } else if (shouldDebugPayments()) {
+    console.info("[payment-debug][billing-page] skipping success-specific reconcile", {
+      payment: paymentValue ?? null,
+      rrn: debugId(rrnValue),
+    });
   }
 
   const [payments, balance, payableAppointments] = await Promise.all([
