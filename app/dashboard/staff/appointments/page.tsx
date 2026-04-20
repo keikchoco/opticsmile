@@ -89,6 +89,25 @@ function getTodayIso() {
   return today.toISOString().split("T")[0];
 }
 
+function toLocalDateKey(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeOnly(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "-";
+  }
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+}
+
 function formatPatientOptionLabel(patient: Patient) {
   const name = String(patient.name ?? "").trim();
   const email = String(patient.email ?? "").trim();
@@ -572,6 +591,10 @@ export default function StaffAppointmentsPage() {
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const paginatedRows = filteredRows.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize);
+  const todayDateKey = toLocalDateKey(new Date().toISOString());
+  const todayRows = filteredRows
+    .filter((row) => toLocalDateKey(row.appointment_date) === todayDateKey)
+    .sort((a, b) => new Date(a.appointment_date).getTime() - new Date(b.appointment_date).getTime());
 
   useEffect(() => {
     setCurrentPage(1);
@@ -915,6 +938,71 @@ export default function StaffAppointmentsPage() {
               </DialogContent>
             </Dialog>
           </div>
+        </div>
+
+        <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:p-4">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="text-base font-semibold text-slate-800">Today&apos;s Appointments</h2>
+            <p className="text-sm text-slate-500">{todayRows.length} scheduled today</p>
+          </div>
+
+          {todayRows.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-sm text-slate-500">
+              No appointments scheduled for today.
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2 md:hidden">
+                {todayRows.map((row) => (
+                  <article key={`today-mobile-${row.id}`} className="rounded-xl border border-slate-200 bg-white p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-base font-semibold text-slate-900">{row.patient}</p>
+                        <p className="text-xs text-slate-500">{formatTimeOnly(row.appointment_date)}</p>
+                        <p className="text-xs text-slate-500">Dentist: {row.dentist ?? "Unassigned"}</p>
+                      </div>
+                      <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${statusChipClass(row.status)}`}>
+                        {row.status}
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
+                <table className="w-full min-w-140 text-left text-sm">
+                  <thead className="bg-slate-100 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-3">Time</th>
+                      <th className="px-3 py-3">Patient</th>
+                      <th className="px-3 py-3">Dentist</th>
+                      <th className="px-3 py-3">Status</th>
+                      <th className="px-3 py-3">Payment</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {todayRows.map((row) => (
+                      <tr key={`today-${row.id}`} className="border-t border-slate-100">
+                        <td className="px-3 py-3 text-slate-700">{formatTimeOnly(row.appointment_date)}</td>
+                        <td className="px-3 py-3 font-medium text-slate-900">{row.patient}</td>
+                        <td className="px-3 py-3 text-slate-700">{row.dentist ?? "Unassigned"}</td>
+                        <td className="px-3 py-3">
+                          <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${statusChipClass(row.status)}`}>
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className={`rounded-full px-2 py-1 text-xs font-medium capitalize ${paymentChipClass(row.payment_status ?? "unpaid")}`}>
+                            {row.payment_status ?? "unpaid"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mt-4 space-y-3 md:hidden">

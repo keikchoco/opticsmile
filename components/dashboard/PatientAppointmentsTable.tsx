@@ -72,6 +72,25 @@ function getTodayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function toLocalDateKey(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeOnly(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "-";
+  }
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+}
+
 function statusClass(status: string) {
   if (status === "confirmed") return "bg-emerald-100 text-emerald-700";
   if (status === "completed") return "bg-blue-100 text-blue-700";
@@ -116,6 +135,14 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
   );
   const hasAvailableSlot = slots.some((slot) => slot.status === "available");
   const slotDisabled = !moveDate || isLoadingSlots || !hasAvailableSlot;
+  const todayDateKey = toLocalDateKey(new Date().toISOString());
+  const todayAppointments = useMemo(
+    () =>
+      appointments
+        .filter((appointment) => toLocalDateKey(appointment.appointment_date) === todayDateKey)
+        .sort((a, b) => new Date(a.appointment_date).getTime() - new Date(b.appointment_date).getTime()),
+    [appointments, todayDateKey],
+  );
 
   async function cancelAppointment(appointmentId: string) {
     setBusyId(appointmentId);
@@ -221,6 +248,54 @@ export default function PatientAppointmentsTable({ appointments }: { appointment
 
   return (
     <>
+      <div className="mb-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <h3 className="text-base font-semibold text-slate-800">Today&apos;s Appointments</h3>
+          <p className="text-sm text-slate-500">{todayAppointments.length} scheduled today</p>
+        </div>
+
+        {todayAppointments.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-5 text-sm text-slate-500">
+            You have no appointments scheduled for today.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-slate-50">
+                  <TableHead>Time</TableHead>
+                  <TableHead>Branch</TableHead>
+                  <TableHead>Dentist</TableHead>
+                  <TableHead>Service</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Payment</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {todayAppointments.map((appointment) => (
+                  <TableRow key={`today-${appointment.id}`}>
+                    <TableCell className="font-medium text-slate-900">{formatTimeOnly(appointment.appointment_date)}</TableCell>
+                    <TableCell>{appointment.branch ?? "Unknown Branch"}</TableCell>
+                    <TableCell>{appointment.dentist ?? "Unassigned Dentist"}</TableCell>
+                    <TableCell>{appointment.service_name ?? "Unknown Service"}</TableCell>
+                    <TableCell>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${statusClass(appointment.status)}`}>
+                        {appointment.status}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-medium capitalize ${paymentStatusClass(appointment.payment_status)}`}>
+                        {appointment.payment_status}
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </div>
+
       <Table>
         <TableHeader>
           <TableRow className="bg-slate-50">

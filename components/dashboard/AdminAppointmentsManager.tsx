@@ -59,6 +59,29 @@ function formatDateTime(dateStr: string) {
   });
 }
 
+function toLocalDateKey(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatTimeOnly(dateStr: string) {
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) {
+    return "-";
+  }
+  return date.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
 function getStatusColor(status: string) {
   switch (status) {
     case "completed":
@@ -641,6 +664,14 @@ export default function AdminAppointmentsManager() {
     () => filteredAppointments.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize),
     [filteredAppointments, pageSize, safeCurrentPage],
   );
+  const todayDateKey = toLocalDateKey(new Date().toISOString());
+  const todayAppointments = useMemo(
+    () =>
+      filteredAppointments
+        .filter((appointment) => toLocalDateKey(appointment.appointment_date) === todayDateKey)
+        .sort((a, b) => new Date(a.appointment_date).getTime() - new Date(b.appointment_date).getTime()),
+    [filteredAppointments, todayDateKey],
+  );
 
   useEffect(() => {
     setCurrentPage(1);
@@ -985,6 +1016,83 @@ export default function AdminAppointmentsManager() {
             {isLoading ? "Refreshing..." : "Refresh"}
           </Button>
         </div>
+      </div>
+
+      <div className="space-y-3 border-b border-slate-200 px-4 py-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="text-base font-semibold text-slate-800">Today&apos;s Appointments</h2>
+          <p className="text-sm text-slate-500">{todayAppointments.length} scheduled today</p>
+        </div>
+
+        {todayAppointments.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 px-4 py-5 text-sm text-slate-500">
+            No appointments scheduled for today.
+          </div>
+        ) : (
+          <>
+            <div className="space-y-2 md:hidden">
+              {todayAppointments.map((appointment) => (
+                <article key={`today-mobile-${appointment.id}`} className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-slate-900">{appointment.patient ?? "Unknown patient"}</p>
+                      <p className="mt-1 text-xs text-slate-500">{formatTimeOnly(appointment.appointment_date)}</p>
+                      <p className="mt-1 text-xs text-slate-500">Dentist: {appointment.dentist ?? "Unassigned"}</p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusColor(
+                        appointment.status,
+                      )}`}
+                    >
+                      {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
+                    </span>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-24">Time</TableHead>
+                    <TableHead className="w-40">Patient</TableHead>
+                    <TableHead className="w-40">Dentist</TableHead>
+                    <TableHead className="w-24">Status</TableHead>
+                    <TableHead className="w-24">Payment</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {todayAppointments.map((appointment) => (
+                    <TableRow key={`today-${appointment.id}`} className="hover:bg-slate-50">
+                      <TableCell className="text-sm text-slate-700 text-nowrap">{formatTimeOnly(appointment.appointment_date)}</TableCell>
+                      <TableCell className="text-sm text-slate-700">{appointment.patient ?? "-"}</TableCell>
+                      <TableCell className="text-sm text-slate-700">{appointment.dentist ?? "-"}</TableCell>
+                      <TableCell>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${getStatusColor(
+                            appointment.status,
+                          )}`}
+                        >
+                          {appointment.status.charAt(0).toUpperCase() + appointment.status.slice(1)}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${getPaymentStatusColor(
+                            appointment.payment_status ?? "unpaid",
+                          )}`}
+                        >
+                          {appointment.payment_status ?? "unpaid"}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </>
+        )}
       </div>
 
       {filteredAppointments.length === 0 ? (
