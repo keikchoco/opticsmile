@@ -4,6 +4,8 @@ import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { ObjectId } from "mongodb";
 
+type SheetValue = string | number;
+
 function normalizePatientName(value: string) {
   return value.trim().toLowerCase();
 }
@@ -85,6 +87,99 @@ function formatDateTime(date: Date) {
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
+}
+
+function monthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string) {
+  const [yearText, monthText] = key.split("-");
+  const year = Number(yearText);
+  const monthIndex = Number(monthText) - 1;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIndex)) {
+    return key;
+  }
+  return new Intl.DateTimeFormat("en-PH", {
+    month: "short",
+    year: "numeric",
+  }).format(new Date(year, monthIndex, 1));
+}
+
+function headerDateLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function dateOnlyLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function periodLabelFromDates(dates: Date[]) {
+  if (dates.length === 0) {
+    return "-- to --";
+  }
+
+  let minDate = dates[0];
+  let maxDate = dates[0];
+  for (const date of dates) {
+    if (date.getTime() < minDate.getTime()) {
+      minDate = date;
+    }
+    if (date.getTime() > maxDate.getTime()) {
+      maxDate = date;
+    }
+  }
+
+  return `${dateOnlyLabel(minDate)} to ${dateOnlyLabel(maxDate)}`;
+}
+
+function createReportSheet(options: {
+  reportTitle: string;
+  dataIncluded: number;
+  totalLabel: string;
+  totalValue: number;
+  periodText: string;
+  sectionTitle: string;
+  tableHeaders: string[];
+  tableRows: SheetValue[][];
+}) {
+  const rows: SheetValue[][] = [
+    ["OPTICSMILE"],
+    [options.reportTitle],
+    ["Generation Date", headerDateLabel(new Date())],
+    ["Period", options.periodText],
+    ["Data Included", options.dataIncluded],
+    [options.totalLabel, options.totalValue],
+    [""],
+    [options.sectionTitle],
+    options.tableHeaders,
+    ...options.tableRows,
+  ];
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
+    { s: { r: 7, c: 0 }, e: { r: 7, c: 4 } },
+  ];
+  sheet["!cols"] = [
+    { wch: 26 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 18 },
+  ];
+
+  return sheet;
 }
 
 export async function GET(req: Request) {
@@ -174,24 +269,91 @@ export async function GET(req: Request) {
       return true;
     });
 
-  const summaryRows = [
-    { Metric: "Range", Value: range },
-    { Metric: "Start", Value: startRaw || "-" },
-    { Metric: "End", Value: endRaw || "-" },
-    { Metric: "Branch", Value: String(selectedBranch?.name ?? "All branches") },
-    { Metric: "Patient", Value: selectedPatientName === "all" ? "All patients" : selectedPatientName },
-    { Metric: "Record Count", Value: appointments.length },
-  ];
+  const branchIds = appointments
+    .map((row) => row.branchId)
+    .filter((value): value is string => Boolean(value));
+  const uniqueBranchIds = Array.from(new Set(branchIds));
+  const branches = uniqueBranchIds.length
+    ? await db
+        .collection("branches")
+        .find({ _id: { $in: uniqueBranchIds.map((id) => new ObjectId(id)) } }, { projection: { _id: 1, name: 1 } })
+        .toArray()
+    : [];
+  const branchNameById = new Map(branches.map((row) => [row._id.toHexString(), String(row.name ?? "Unassigned")]));
 
-  const appointmentRows = appointments.map((row) => ({
-    "Patient Name": row.patientName,
-    "Service Booked": row.serviceName,
-    "Date & Time": formatDateTime(row.appointmentDate),
-  }));
+  const monthlyMap = new Map<string, number>();
+  const branchMap = new Map<string, number>();
+  for (const appointment of appointments) {
+    const key = monthKey(appointment.appointmentDate);
+    monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + 1);
+
+    const branchName = appointment.branchId ? (branchNameById.get(appointment.branchId) ?? "Unassigned") : "Unassigned";
+    branchMap.set(branchName, (branchMap.get(branchName) ?? 0) + 1);
+  }
+
+  const monthlyRows = Array.from(monthlyMap.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([month, count]) => [monthLabel(month), count] as SheetValue[]);
+
+  const branchRows = Array.from(branchMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([branch, count]) => [branch, count] as SheetValue[]);
+
+  const rawRows = appointments
+    .sort((a, b) => b.appointmentDate.getTime() - a.appointmentDate.getTime())
+    .map((row) => [
+      row.id,
+      row.patientName,
+      row.serviceName,
+      row.branchId ? (branchNameById.get(row.branchId) ?? "Unassigned") : "Unassigned",
+      formatDateTime(row.appointmentDate),
+    ] as SheetValue[]);
+
+  const reportPeriod = periodLabelFromDates(appointments.map((row) => row.appointmentDate));
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), "Summary");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(appointmentRows), "Appointments");
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "APPOINTMENTS REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Total Appointments",
+      totalValue: appointments.length,
+      periodText: reportPeriod,
+      sectionTitle: "Monthly Appointments",
+      tableHeaders: ["Month", "Appointments"],
+      tableRows: monthlyRows,
+    }),
+    "Monthly Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "APPOINTMENTS REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Total Appointments",
+      totalValue: appointments.length,
+      periodText: reportPeriod,
+      sectionTitle: "Appointments by Branch",
+      tableHeaders: ["Branch", "Appointments"],
+      tableRows: branchRows,
+    }),
+    "Branch Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "APPOINTMENTS REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Total Appointments",
+      totalValue: appointments.length,
+      periodText: reportPeriod,
+      sectionTitle: "Raw Data",
+      tableHeaders: ["Appointment ID", "Patient", "Service", "Branch", "Date & Time"],
+      tableRows: rawRows,
+    }),
+    "Raw Data",
+  );
 
   const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   const filename = `appointments-report-${new Date().toISOString().slice(0, 10)}.xlsx`;

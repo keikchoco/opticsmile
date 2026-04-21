@@ -4,6 +4,8 @@ import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { ObjectId } from "mongodb";
 
+type SheetValue = string | number;
+
 function normalizeDateStart(value: string) {
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -70,6 +72,111 @@ function resolveRange(range: string, startRaw: string, endRaw: string) {
 
 function monthKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string) {
+  const [yearText, monthText] = key.split("-");
+  const year = Number(yearText);
+  const monthIndex = Number(monthText) - 1;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIndex)) {
+    return key;
+  }
+  return new Intl.DateTimeFormat("en-PH", {
+    month: "short",
+    year: "numeric",
+  }).format(new Date(year, monthIndex, 1));
+}
+
+function headerDateLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function dateOnlyLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function periodLabelFromDates(dates: Date[]) {
+  if (dates.length === 0) {
+    return "-- to --";
+  }
+
+  let minDate = dates[0];
+  let maxDate = dates[0];
+  for (const date of dates) {
+    if (date.getTime() < minDate.getTime()) {
+      minDate = date;
+    }
+    if (date.getTime() > maxDate.getTime()) {
+      maxDate = date;
+    }
+  }
+
+  return `${dateOnlyLabel(minDate)} to ${dateOnlyLabel(maxDate)}`;
+}
+
+function createReportSheet(options: {
+  reportTitle: string;
+  dataIncluded: number;
+  totalLabel: string;
+  totalValue: number;
+  periodText: string;
+  sectionTitle: string;
+  tableHeaders: string[];
+  tableRows: SheetValue[][];
+  currencyColumns?: number[];
+}) {
+  const rows: SheetValue[][] = [
+    ["OPTICSMILE"],
+    [options.reportTitle],
+    ["Generation Date", headerDateLabel(new Date())],
+    ["Period", options.periodText],
+    ["Data Included", options.dataIncluded],
+    [options.totalLabel, options.totalValue],
+    [""],
+    [options.sectionTitle],
+    options.tableHeaders,
+    ...options.tableRows,
+  ];
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
+    { s: { r: 7, c: 0 }, e: { r: 7, c: 4 } },
+  ];
+  sheet["!cols"] = [
+    { wch: 26 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 18 },
+  ];
+
+  const totalCell = XLSX.utils.encode_cell({ r: 5, c: 1 });
+  if (sheet[totalCell]) {
+    sheet[totalCell].z = "#,##0.00";
+  }
+
+  const tableStartRow = 9;
+  for (const columnIndex of options.currencyColumns ?? []) {
+    for (let rowIndex = 0; rowIndex < options.tableRows.length; rowIndex += 1) {
+      const address = XLSX.utils.encode_cell({ r: tableStartRow + rowIndex, c: columnIndex });
+      if (sheet[address]) {
+        sheet[address].z = "#,##0.00";
+      }
+    }
+  }
+
+  return sheet;
 }
 
 export async function GET(req: Request) {
@@ -174,39 +281,79 @@ export async function GET(req: Request) {
   const averagePayment = payments.length > 0 ? totalRevenue / payments.length : 0;
 
   const monthlyMap = new Map<string, number>();
+  const branchMap = new Map<string, number>();
   for (const payment of payments) {
     const key = monthKey(payment.createdAt);
     monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + payment.amount);
+    branchMap.set(payment.branchName, (branchMap.get(payment.branchName) ?? 0) + payment.amount);
   }
 
   const monthlyRows = Array.from(monthlyMap.entries())
     .sort((a, b) => b[0].localeCompare(a[0]))
-    .map(([month, total]) => ({ month, total }));
+    .map(([month, total]) => [monthLabel(month), total] as SheetValue[]);
 
-  const summaryRows = [
-    { Metric: "Range", Value: range },
-    { Metric: "Start", Value: startRaw || "-" },
-    { Metric: "End", Value: endRaw || "-" },
-    { Metric: "Branch", Value: selectedBranchName },
-    { Metric: "Total Revenue", Value: totalRevenue },
-    { Metric: "Average Payment", Value: averagePayment },
-    { Metric: "Paid Entries", Value: paidEntries },
-    { Metric: "Pending Entries", Value: pendingEntries },
-    { Metric: "Record Count", Value: payments.length },
-  ];
+  const branchRows = Array.from(branchMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([branch, total]) => [branch, total] as SheetValue[]);
 
-  const paymentRows = payments.map((payment) => ({
-    ID: payment.id,
-    Amount: payment.amount,
-    Status: payment.status,
-    Branch: payment.branchName,
-    Date: payment.createdAt.toISOString(),
-  }));
+  const rawRows = payments
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map((payment) => [
+      payment.id,
+      payment.createdAt.toISOString(),
+      payment.branchName,
+      payment.status,
+      payment.amount,
+    ] as SheetValue[]);
+
+  const reportPeriod = periodLabelFromDates(payments.map((payment) => payment.createdAt));
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), "Summary");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(monthlyRows), "Monthly");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(paymentRows), "Payments");
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "REVENUE REPORT",
+      dataIncluded: payments.length,
+      totalLabel: "Total Revenue",
+      totalValue: totalRevenue,
+      periodText: reportPeriod,
+      sectionTitle: "Monthly Revenue",
+      tableHeaders: ["Month", "Revenue (PHP)"],
+      tableRows: monthlyRows,
+      currencyColumns: [1],
+    }),
+    "Monthly Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "REVENUE REPORT",
+      dataIncluded: payments.length,
+      totalLabel: "Total Revenue",
+      totalValue: totalRevenue,
+      periodText: reportPeriod,
+      sectionTitle: "Revenue by Branch",
+      tableHeaders: ["Branch", "Revenue (PHP)"],
+      tableRows: branchRows,
+      currencyColumns: [1],
+    }),
+    "Branch Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "REVENUE REPORT",
+      dataIncluded: payments.length,
+      totalLabel: "Total Revenue",
+      totalValue: totalRevenue,
+      periodText: reportPeriod,
+      sectionTitle: "Raw Data",
+      tableHeaders: ["Payment ID", "Date", "Branch", "Status", "Amount (PHP)"],
+      tableRows: rawRows,
+      currencyColumns: [4],
+    }),
+    "Raw Data",
+  );
 
   const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   const filename = `revenue-report-${new Date().toISOString().slice(0, 10)}.xlsx`;

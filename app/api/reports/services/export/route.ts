@@ -4,6 +4,8 @@ import { getSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { ObjectId } from "mongodb";
 
+type SheetValue = string | number;
+
 function normalizeDateStart(value: string) {
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -73,6 +75,115 @@ function resolveRange(range: string, startRaw: string, endRaw: string) {
   };
 }
 
+function monthKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string) {
+  const [yearText, monthText] = key.split("-");
+  const year = Number(yearText);
+  const monthIndex = Number(monthText) - 1;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIndex)) {
+    return key;
+  }
+  return new Intl.DateTimeFormat("en-PH", {
+    month: "short",
+    year: "numeric",
+  }).format(new Date(year, monthIndex, 1));
+}
+
+function headerDateLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function dateOnlyLabel(date: Date) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "2-digit",
+    day: "2-digit",
+    year: "2-digit",
+  }).format(date);
+}
+
+function periodLabelFromDates(dates: Date[]) {
+  if (dates.length === 0) {
+    return "-- to --";
+  }
+
+  let minDate = dates[0];
+  let maxDate = dates[0];
+  for (const date of dates) {
+    if (date.getTime() < minDate.getTime()) {
+      minDate = date;
+    }
+    if (date.getTime() > maxDate.getTime()) {
+      maxDate = date;
+    }
+  }
+
+  return `${dateOnlyLabel(minDate)} to ${dateOnlyLabel(maxDate)}`;
+}
+
+function createReportSheet(options: {
+  reportTitle: string;
+  dataIncluded: number;
+  totalLabel: string;
+  totalValue: number;
+  periodText: string;
+  sectionTitle: string;
+  tableHeaders: string[];
+  tableRows: SheetValue[][];
+  currencyColumns?: number[];
+}) {
+  const rows: SheetValue[][] = [
+    ["OPTICSMILE"],
+    [options.reportTitle],
+    ["Generation Date", headerDateLabel(new Date())],
+    ["Period", options.periodText],
+    ["Data Included", options.dataIncluded],
+    [options.totalLabel, options.totalValue],
+    [""],
+    [options.sectionTitle],
+    options.tableHeaders,
+    ...options.tableRows,
+  ];
+
+  const sheet = XLSX.utils.aoa_to_sheet(rows);
+  sheet["!merges"] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
+    { s: { r: 7, c: 0 }, e: { r: 7, c: 4 } },
+  ];
+  sheet["!cols"] = [
+    { wch: 26 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 18 },
+  ];
+
+  const totalCell = XLSX.utils.encode_cell({ r: 5, c: 1 });
+  if (sheet[totalCell]) {
+    sheet[totalCell].z = "#,##0.00";
+  }
+
+  const tableStartRow = 9;
+  for (const columnIndex of options.currencyColumns ?? []) {
+    for (let rowIndex = 0; rowIndex < options.tableRows.length; rowIndex += 1) {
+      const address = XLSX.utils.encode_cell({ r: tableStartRow + rowIndex, c: columnIndex });
+      if (sheet[address]) {
+        sheet[address].z = "#,##0.00";
+      }
+    }
+  }
+
+  return sheet;
+}
+
 export async function GET(req: Request) {
   const session = await getSession();
   if (!session || session.role !== "admin") {
@@ -89,12 +200,6 @@ export async function GET(req: Request) {
   const selectedBranchObjectId = ObjectId.isValid(branchRaw) ? new ObjectId(branchRaw) : null;
 
   const db = await getDb();
-  const selectedBranchName = selectedBranchObjectId
-    ? String(
-        (await db.collection("branches").findOne({ _id: selectedBranchObjectId }, { projection: { name: 1 } }))?.name ??
-          "Unknown branch",
-      )
-    : "All branches";
 
   const pipeline: Record<string, unknown>[] = [
     {
@@ -171,65 +276,97 @@ export async function GET(req: Request) {
       return true;
     });
 
-  const serviceMap = new Map<
-    string,
-    { service: string; appointments: number; completed: number; gross: number; collected: number }
-  >();
-  const branchMap = new Map<string, { branch: string; appointments: number }>();
+  const monthlyMap = new Map<string, { totalRevenue: number; appointments: number }>();
+  const branchMap = new Map<string, { totalRevenue: number; appointments: number }>();
 
   for (const row of appointments) {
-    const service = serviceMap.get(row.serviceName) ?? {
-      service: row.serviceName,
+    const monthlyKey = monthKey(row.appointmentDate);
+    const monthly = monthlyMap.get(monthlyKey) ?? {
+      totalRevenue: 0,
       appointments: 0,
-      completed: 0,
-      gross: 0,
-      collected: 0,
     };
-    service.appointments += 1;
-    service.gross += row.servicePrice;
-    service.collected += row.paidAmount;
-    if (row.status === "completed") {
-      service.completed += 1;
-    }
-    serviceMap.set(row.serviceName, service);
+    monthly.totalRevenue += row.paidAmount;
+    monthly.appointments += 1;
+    monthlyMap.set(monthlyKey, monthly);
 
     const branch = branchMap.get(row.branchName) ?? {
-      branch: row.branchName,
+      totalRevenue: 0,
       appointments: 0,
     };
+    branch.totalRevenue += row.paidAmount;
     branch.appointments += 1;
     branchMap.set(row.branchName, branch);
   }
 
-  const services = Array.from(serviceMap.values()).sort((a, b) => b.appointments - a.appointments);
-  const branches = Array.from(branchMap.values()).sort((a, b) => b.appointments - a.appointments);
+  const monthlyRows = Array.from(monthlyMap.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([month, values]) => [monthLabel(month), values.totalRevenue, values.appointments] as SheetValue[]);
 
-  const summaryRows = [
-    { Metric: "Range", Value: range },
-    { Metric: "Start", Value: startRaw || "-" },
-    { Metric: "End", Value: endRaw || "-" },
-    { Metric: "Branch", Value: selectedBranchName },
-    { Metric: "Tracked Appointments", Value: appointments.length },
-    { Metric: "Distinct Services", Value: services.length },
-    { Metric: "Distinct Branches", Value: branches.length },
-    { Metric: "Collected Revenue", Value: services.reduce((sum, row) => sum + row.collected, 0) },
-  ];
+  const branchRows = Array.from(branchMap.entries())
+    .sort((a, b) => b[1].totalRevenue - a[1].totalRevenue)
+    .map(([branch, values]) => [branch, values.totalRevenue, values.appointments] as SheetValue[]);
 
-  const appointmentRows = appointments.map((row) => ({
-    ID: row.id,
-    Date: row.appointmentDate.toISOString(),
-    Status: row.status,
-    Service: row.serviceName,
-    Branch: row.branchName,
-    Price: row.servicePrice,
-    Paid: row.paidAmount,
-  }));
+  const rawRows = appointments
+    .sort((a, b) => b.appointmentDate.getTime() - a.appointmentDate.getTime())
+    .map((row) => [
+      row.id,
+      row.appointmentDate.toISOString(),
+      row.branchName,
+      row.serviceName,
+      row.status,
+      row.servicePrice,
+      row.paidAmount,
+    ] as SheetValue[]);
+
+  const totalCollected = appointments.reduce((sum, row) => sum + row.paidAmount, 0);
+  const reportPeriod = periodLabelFromDates(appointments.map((row) => row.appointmentDate));
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), "Summary");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(services), "Top Services");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(branches), "Branches");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(appointmentRows), "Appointments");
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "SERVICES REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Collected Revenue",
+      totalValue: totalCollected,
+      periodText: reportPeriod,
+      sectionTitle: "Monthly Revenue",
+      tableHeaders: ["Month", "Revenue (PHP)", "Appointments"],
+      tableRows: monthlyRows,
+      currencyColumns: [1],
+    }),
+    "Monthly Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "SERVICES REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Collected Revenue",
+      totalValue: totalCollected,
+      periodText: reportPeriod,
+      sectionTitle: "Revenue by Branch",
+      tableHeaders: ["Branch", "Revenue (PHP)", "Appointments"],
+      tableRows: branchRows,
+      currencyColumns: [1],
+    }),
+    "Branch Report",
+  );
+  XLSX.utils.book_append_sheet(
+    workbook,
+    createReportSheet({
+      reportTitle: "SERVICES REPORT",
+      dataIncluded: appointments.length,
+      totalLabel: "Collected Revenue",
+      totalValue: totalCollected,
+      periodText: reportPeriod,
+      sectionTitle: "Raw Data",
+      tableHeaders: ["Appointment ID", "Date", "Branch", "Service", "Status", "Price (PHP)", "Paid (PHP)"],
+      tableRows: rawRows,
+      currencyColumns: [5, 6],
+    }),
+    "Raw Data",
+  );
 
   const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   const filename = `services-report-${new Date().toISOString().slice(0, 10)}.xlsx`;
