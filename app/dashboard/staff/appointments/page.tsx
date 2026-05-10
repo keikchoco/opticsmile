@@ -174,6 +174,9 @@ export default function StaffAppointmentsPage() {
   const [batchReminderOpen, setBatchReminderOpen] = useState(false);
   const [batchReminderScope, setBatchReminderScope] = useState<"today" | "tomorrow" | "both">("tomorrow");
   const [isSendingBatchReminder, setIsSendingBatchReminder] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requests, setRequests] = useState<any[]>([]);
   const [extendAppointment, setExtendAppointment] = useState<Appointment | null>(null);
   const [createForm, setCreateForm] = useState({
     patientId: "",
@@ -403,6 +406,10 @@ export default function StaffAppointmentsPage() {
 
     setIsEditSaving(true);
     try {
+      const currentAppointment = rows.find((row) => row.id === editingId) ?? null;
+      const currentDateTime = currentAppointment ? toDateTimeLocalValue(currentAppointment.appointment_date) : "";
+      const shouldRequestReschedule = Boolean(editingDateTime && editingDateTime !== currentDateTime);
+
       const statusResponse = await fetch(`/api/appointments/${editingId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -413,15 +420,20 @@ export default function StaffAppointmentsPage() {
         throw new Error(statusBody.error ?? "Failed to update appointment status.");
       }
 
-      if (editingDateTime) {
-        const dateResponse = await fetch(`/api/appointments/${editingId}`, {
-          method: "PUT",
+      if (shouldRequestReschedule) {
+        const requestResponse = await fetch("/api/appointments/requests", {
+          method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ appointmentDate: editingDateTime }),
+          body: JSON.stringify({
+            appointmentId: editingId,
+            type: "reschedule",
+            requestedSlot: editingDateTime,
+            reason: "Requested by staff from appointment edit.",
+          }),
         });
-        const dateBody = (await dateResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!dateResponse.ok || !dateBody.ok) {
-          throw new Error(dateBody.error ?? "Failed to update appointment date/time.");
+        const requestBody = (await requestResponse.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!requestResponse.ok || !requestBody.ok) {
+          throw new Error(requestBody.error ?? "Failed to submit reschedule request.");
         }
       }
 
@@ -455,7 +467,11 @@ export default function StaffAppointmentsPage() {
         throw new Error(discountBody.error ?? "Failed to update billing discount.");
       }
 
-      toast.success("Appointment updated.");
+      toast.success(
+        shouldRequestReschedule
+          ? "Appointment updated. Reschedule request sent for patient approval."
+          : "Appointment updated.",
+      );
       setEditingId(null);
       setEditingDiscountType("none");
       setEditingDiscountValue("");
@@ -566,6 +582,45 @@ export default function StaffAppointmentsPage() {
       toast.error(error instanceof Error ? error.message : "Failed to send batch reminders");
     } finally {
       setIsSendingBatchReminder(false);
+    }
+  }
+
+  async function fetchRequests() {
+    setRequestsLoading(true);
+    try {
+      const res = await fetch("/api/appointments/requests");
+      const data = await res.json().catch(() => []);
+      if (!res.ok) {
+        const message = data?.error || "Failed to load requests";
+        throw new Error(message);
+      }
+      setRequests(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error("Failed to fetch requests:", error);
+      setRequests([]);
+      toast.error(error instanceof Error ? error.message : "Failed to fetch requests");
+    } finally {
+      setRequestsLoading(false);
+    }
+  }
+
+  async function handleReviewRequest(requestId: string, action: "approve" | "deny") {
+    try {
+      const res = await fetch(`/api/appointments/requests/${encodeURIComponent(requestId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to review request");
+      }
+
+      toast.success(`Request ${action}d`);
+      await fetchRequests();
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to review request");
     }
   }
 
@@ -762,6 +817,48 @@ export default function StaffAppointmentsPage() {
                   >
                     {isSendingBatchReminder ? "Sending..." : "Send Reminders"}
                   </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+            <Dialog open={requestsOpen} onOpenChange={(open) => { setRequestsOpen(open); if (open) void fetchRequests(); }}>
+              <DialogTrigger asChild>
+                <Button className="w-full bg-yellow-600 text-white hover:bg-yellow-700 md:w-auto flex items-center gap-2">
+                  <CalendarPlus className="h-4 w-4" />
+                  Requests
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Appointment Change Requests</DialogTitle>
+                  <DialogDescription>Review reschedule and cancellation requests from patients.</DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-3">
+                  {requestsLoading ? (
+                    <p className="text-sm text-slate-500">Loading requests...</p>
+                  ) : requests.length === 0 ? (
+                    <p className="text-sm text-slate-500">No pending requests.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {requests.map((request) => (
+                        <div key={String(request._id ?? Math.random())} className="rounded-md border p-3">
+                          <p className="text-sm font-medium">Type: {String(request.type ?? "")}</p>
+                          <p className="text-sm">Appointment: {String(request.appointment_doc?.appointment_date ?? "")}</p>
+                          <p className="text-sm">Requested by: {String(request.requested_by ?? request.requested_by_name ?? "")}</p>
+                          <p className="text-sm">Reason: {String(request.reason ?? "(none)")}</p>
+                          {request.requested_slot ? <p className="text-sm">Requested slot: {String(request.requested_slot)}</p> : null}
+                          <div className="mt-2 flex gap-2">
+                            <Button onClick={() => void handleReviewRequest(String(request._id), "approve")} className="bg-emerald-600 text-white">Approve</Button>
+                            <Button variant="outline" onClick={() => void handleReviewRequest(String(request._id), "deny")} className="border-rose-200 text-rose-700">Deny</Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setRequestsOpen(false)}>Close</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>

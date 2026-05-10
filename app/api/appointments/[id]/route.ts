@@ -409,8 +409,8 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
       return NextResponse.json({ error: "Appointment not found." }, { status: 404 });
     }
 
-    if (appointment.paymentStatus !== "unpaid") {
-      return NextResponse.json({ error: "Only unpaid appointments can be changed by patient." }, { status: 409 });
+    if (appointment.paymentStatus === "paid") {
+      return NextResponse.json({ error: "Paid appointments cannot be changed by patient." }, { status: 409 });
     }
 
     if (appointment.status === "cancelled" || appointment.status === "completed") {

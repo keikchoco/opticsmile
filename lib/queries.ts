@@ -2383,6 +2383,17 @@ export async function availableSlotsForDentistByDate(input: {
   });
 }
 
+export {
+  getBranchScheduleByObjectId,
+  getDentistScheduleByObjectId,
+  buildConstrainedTimeSlots,
+  buildClinicTimeSlots,
+  expandOccupiedSlots,
+  hasContiguousSlots,
+  parseDateOnly,
+  addMinutes,
+};
+
 export async function appointmentsForPatient(patientId: string) {
   const db = await getDb();
   const patientObjectId = asObjectId(patientId);

@@ -191,6 +191,9 @@ export default function AdminAppointmentsManager() {
   const [isSendingBatchReminder, setIsSendingBatchReminder] = useState(false);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requests, setRequests] = useState<any[]>([]);
   const [extendAppointment, setExtendAppointment] = useState<AppointmentRow | null>(null);
   const [branches, setBranches] = useState<BranchRow[]>([]);
   const [dentists, setDentists] = useState<DentistRow[]>([]);
@@ -588,6 +591,40 @@ export default function AdminAppointmentsManager() {
     }
   };
 
+  const fetchRequests = async () => {
+    setRequestsLoading(true);
+    try {
+      const res = await fetch(`/api/appointments/requests`);
+      if (!res.ok) throw new Error("Failed to load requests");
+      const data = await res.json();
+      setRequests(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("Failed to fetch requests:", err);
+      setRequests([]);
+    } finally {
+      setRequestsLoading(false);
+    }
+  };
+
+  const handleReviewRequest = async (requestId: string, action: "approve" | "deny") => {
+    try {
+      const res = await fetch(`/api/appointments/requests/${encodeURIComponent(requestId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Failed to review request");
+      }
+      toast.success(`Request ${action}d`);
+      await fetchRequests();
+      await fetchAppointments();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to review request");
+    }
+  };
+
   const handleSettleOnsitePayment = async () => {
     if (!onsitePaymentAppointment) {
       return;
@@ -786,6 +823,47 @@ export default function AdminAppointmentsManager() {
                   >
                     {isSendingBatchReminder ? "Sending..." : "Send Reminders"}
                   </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={requestsOpen} onOpenChange={(open) => { setRequestsOpen(open); if (open) void fetchRequests(); }}>
+              <DialogTrigger asChild>
+                <Button className="w-full bg-yellow-600 text-white hover:bg-yellow-700 sm:w-auto flex items-center justify-center gap-2">
+                  <CalendarPlus className="h-4 w-4" />
+                  Requests
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Appointment Change Requests</DialogTitle>
+                  <DialogDescription>Review reschedule and cancellation requests from patients and staff.</DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3">
+                  {requestsLoading ? (
+                    <p className="text-sm text-slate-500">Loading requests...</p>
+                  ) : requests.length === 0 ? (
+                    <p className="text-sm text-slate-500">No pending requests.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {requests.map((r) => (
+                        <div key={String(r._id ?? Math.random())} className="rounded-md border p-3">
+                          <p className="text-sm font-medium">Type: {String(r.type ?? "")}</p>
+                          <p className="text-sm">Appointment: {String(r.appointment_doc?.appointment_date ?? "")}</p>
+                          <p className="text-sm">Requested by: {String(r.requested_by ?? r.requested_by_name ?? "")}</p>
+                          <p className="text-sm">Reason: {String(r.reason ?? "(none)")}</p>
+                          {r.requested_slot ? <p className="text-sm">Requested slot: {String(r.requested_slot)}</p> : null}
+                          <div className="mt-2 flex gap-2">
+                            <Button onClick={() => void handleReviewRequest(String(r._id), "approve")} className="bg-emerald-600 text-white">Approve</Button>
+                            <Button variant="outline" onClick={() => void handleReviewRequest(String(r._id), "deny")} className="border-rose-200 text-rose-700">Deny</Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setRequestsOpen(false)}>Close</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>
