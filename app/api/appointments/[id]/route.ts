@@ -175,6 +175,49 @@ async function sendAppointmentStatusEmail(
   }
 }
 
+async function sendAppointmentRescheduleEmail(
+  req: Request,
+  details: AppointmentEmailDetails,
+  newAppointmentDate: string,
+) {
+  const sendUrl = new URL("/api/send", req.url);
+  const from = process.env.RESEND_FROM?.trim() || `no-reply@${process.env.EMAIL_DOMAIN}`;
+  const oldWhenLabel = formatAppointmentDateLabel(details.appointmentDate);
+  const newWhenLabel = formatAppointmentDateLabel(newAppointmentDate);
+
+  const payload = {
+    from,
+    to: [details.patientEmail],
+    subject: "Your appointment has been rescheduled - OpticSmile",
+    content: {
+      title: "Appointment Rescheduled",
+      name: details.patientName,
+      content:
+        `Your appointment has been rescheduled. ` +
+        `Service: ${details.serviceName}. ` +
+        `Dentist: ${details.dentistName}. ` +
+        `Branch: ${details.branchName}. ` +
+        `Previous schedule: ${oldWhenLabel}. ` +
+        `New schedule: ${newWhenLabel}.`,
+    },
+  };
+
+  const response = await fetch(sendUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const errorBody = (await response.json().catch(() => null)) as
+      | { error?: { message?: string } }
+      | null;
+    const errorMessage =
+      errorBody?.error?.message || `Email request failed with status ${response.status}`;
+    throw new Error(`Failed to send reschedule email: ${errorMessage}`);
+  }
+}
+
 async function setCancelledState(
   appointmentId: string,
   previousStatus: string | null,
@@ -415,6 +458,8 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
       return NextResponse.json({ error: "Invalid appointment ID." }, { status: 400 });
     }
 
+    const emailDetails = await getAppointmentEmailDetails(appointmentId);
+
     const db = await getDb();
     await db.collection("appointments").updateOne(
       { _id: appointmentObjectId, patient_id: new ObjectId(session.id), permanently_deleted: { $ne: true } },
@@ -431,6 +476,14 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
         },
       },
     );
+
+    if (emailDetails) {
+      try {
+        await sendAppointmentRescheduleEmail(req, emailDetails, requestedDate);
+      } catch (emailError) {
+        console.error("Rescheduled appointment email failed:", emailError);
+      }
+    }
 
     return NextResponse.json({ ok: true });
   }
